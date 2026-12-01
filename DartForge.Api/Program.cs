@@ -85,10 +85,19 @@ builder.Services.AddCors(options =>
 // Services
 builder.Services.AddScoped<IMatchMakerService, MatchMakerService>();
 builder.Services.AddScoped<IBoardService, BoardService>();
+builder.Services.AddScoped<IBoardAccessService, BoardAccessService>();
+builder.Services.AddScoped<IBracketService, BracketService>();
+builder.Services.AddScoped<IGroupService, GroupService>();
+builder.Services.AddScoped<ILocationService, LocationService>();
+builder.Services.AddScoped<IMatchService, MatchService>();
+builder.Services.AddScoped<IMatchParticipantService, MatchParticipantService>();
+builder.Services.AddScoped<IPlayerService, PlayerService>();
+builder.Services.AddScoped<ITournamentService, TournamentService>();
 builder.Services.AddScoped<ITournamentCodeGenerator, TournamentCodeGenerator>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ITournamentAuthorizationService, TournamentAuthorizationService>();
 builder.Services.AddScoped<IPublicTournamentService, PublicTournamentService>();
+
 var mapsterConfig = TypeAdapterConfig.GlobalSettings;
 mapsterConfig.Scan(typeof(MappingConfig).Assembly);
 builder.Services.AddSingleton(mapsterConfig);

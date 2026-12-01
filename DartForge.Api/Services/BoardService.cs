@@ -1,18 +1,121 @@
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
-using DartForge.EF.DAL;
+using DartForge.Contracts.Boards;
 using DartForge.EF.Models;
 using DartForge.Shared.Enums;
-using Microsoft.EntityFrameworkCore;
+using MapsterMapper;
 
 namespace DartForge.Api.Services
 {
     public class BoardService : IBoardService
     {
-        private readonly DFDbContext _context;
+        private readonly IUnitOfWork _uow;
+        private readonly ITournamentAuthorizationService _authService;
+        private readonly IMapper _mapper;
 
-        public BoardService(DFDbContext context)
+        public BoardService(
+            IUnitOfWork uow,
+            ITournamentAuthorizationService authService,
+            IMapper mapper)
         {
-            _context = context;
+            _uow = uow;
+            _authService = authService;
+            _mapper = mapper;
+        }
+
+        public async Task<IReadOnlyList<BoardDto>> GetAllByOwnerAsync(string ownerId, CancellationToken cancellationToken = default)
+        {
+            var boards = await _uow.Repository<Board>().GetAllAsync(
+                predicate: b => b.OwnerId == ownerId,
+                cancellationToken: cancellationToken);
+
+            return boards.AdaptTraced<List<BoardDto>>(_mapper);
+        }
+
+        public async Task<IReadOnlyList<BoardDto>?> GetByLocationAsync(int locationId, string ownerId, CancellationToken cancellationToken = default)
+        {
+            var hasLocationAccess = await _authService.HasLocationAccessAsync(locationId, ownerId);
+            if (!hasLocationAccess)
+            {
+                return null;
+            }
+
+            var boards = await _uow.Repository<Board>().GetAllAsync(
+                predicate: b => b.LocationId == locationId && b.OwnerId == ownerId,
+                cancellationToken: cancellationToken);
+
+            return boards.AdaptTraced<List<BoardDto>>(_mapper);
+        }
+
+        public async Task<BoardDto?> GetByIdAsync(int id, string ownerId, CancellationToken cancellationToken = default)
+        {
+            var board = await _uow.Repository<Board>().GetByKeyAsync(cancellationToken, id);
+            if (board is null || board.OwnerId != ownerId)
+            {
+                return null;
+            }
+
+            return board.AdaptTraced<BoardDto>(_mapper);
+        }
+
+        public async Task<BoardDto> CreateAsync(CreateBoardDto dto, string ownerId, CancellationToken cancellationToken = default)
+        {
+            var hasLocationAccess = await _authService.HasLocationAccessAsync(dto.LocationId, ownerId);
+            if (!hasLocationAccess)
+            {
+                throw new InvalidOperationException("Der ausgewählte Austragungsort existiert nicht oder gehört nicht zu deinem Benutzerkonto.");
+            }
+
+            var entity = dto.AdaptTraced<Board>(_mapper);
+            entity.OwnerId = ownerId;
+
+            var created = await _uow.Repository<Board>().AddAsync(entity, cancellationToken);
+            await _uow.SaveChangesAsync(cancellationToken);
+
+            return created.AdaptTraced<BoardDto>(_mapper);
+        }
+
+        public async Task<BoardDto?> UpdateAsync(int id, UpdateBoardDto dto, string ownerId, CancellationToken cancellationToken = default)
+        {
+            var existing = await _uow.Repository<Board>().GetByKeyAsync(cancellationToken, id);
+            if (existing is null || existing.OwnerId != ownerId)
+            {
+                return null;
+            }
+
+            var hasLocationAccess = await _authService.HasLocationAccessAsync(dto.LocationId, ownerId);
+            if (!hasLocationAccess)
+            {
+                throw new InvalidOperationException("Der ausgewählte Austragungsort existiert nicht oder gehört nicht zu deinem Benutzerkonto.");
+            }
+
+            Board? updatedEntity = null;
+            await _uow.Repository<Board>().UpdateAsync(entity =>
+            {
+                dto.AdaptTraced(entity, _mapper);
+                updatedEntity = entity;
+            }, cancellationToken, id);
+
+            await _uow.SaveChangesAsync(cancellationToken);
+
+            return updatedEntity!.AdaptTraced<BoardDto>(_mapper);
+        }
+
+        public async Task<bool> DeleteAsync(int id, string ownerId, CancellationToken cancellationToken = default)
+        {
+            var existing = await _uow.Repository<Board>().GetByKeyAsync(cancellationToken, id);
+            if (existing is null || existing.OwnerId != ownerId)
+            {
+                return false;
+            }
+
+            var deleted = await _uow.Repository<Board>().DeleteAsync(cancellationToken, id);
+            if (deleted)
+            {
+                await _uow.SaveChangesAsync(cancellationToken);
+            }
+
+            return deleted;
         }
 
         public async Task SetBoards(
@@ -42,9 +145,8 @@ namespace DartForge.Api.Services
             // Wichtig:
             // Availabilities explizit laden, weil die Collection beim Aufruf
             // möglicherweise noch nicht geladen wurde.
-            var availabilities = await _context.Availabilities
-                .Where(a => tournamentPlayerIds.Contains(a.TournamentPlayerId))
-                .ToListAsync();
+            var availabilities = await _uow.Repository<Availability>().GetAllAsync(
+                predicate: a => tournamentPlayerIds.Contains(a.TournamentPlayerId));
 
             var playerAvailabilities = availabilities
                 .GroupBy(a => a.TournamentPlayerId)
@@ -250,12 +352,13 @@ namespace DartForge.Api.Services
 
         public async Task<List<Board>> GetActiveBoards(string? userId = null)
         {
-            var query = _context.Boards.Where(b => b.IsActive);
-            if (!string.IsNullOrWhiteSpace(userId))
-            {
-                query = query.Where(b => b.OwnerId == userId);
-            }
-            return await query.OrderBy(x => x.Id).ToListAsync();
+            var boards = await _uow.Repository<Board>().GetAllAsync(
+                predicate: string.IsNullOrWhiteSpace(userId)
+                    ? b => b.IsActive
+                    : b => b.IsActive && b.OwnerId == userId,
+                sortBy: nameof(Board.Id));
+
+            return boards.ToList();
         }
 
         public async Task SetBoards(

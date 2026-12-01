@@ -1,10 +1,6 @@
-using DartForge.Api.Infrastructure;
-using DartForge.Contracts.Matches;
-using DartForge.EF.Models;
-using MapsterMapper;
+using DartForge.Api.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace DartForge.Api.Controllers;
 
@@ -13,13 +9,11 @@ namespace DartForge.Api.Controllers;
 [ApiController]
 public class GroupController : ControllerBase
 {
-    private readonly IRepository<Match> _matchRepo;
-    private readonly IMapper _mapper;
+    private readonly IGroupService _groupService;
 
-    public GroupController(IRepository<Match> matchRepo, IMapper mapper)
+    public GroupController(IGroupService groupService)
     {
-        _matchRepo = matchRepo;
-        _mapper = mapper;
+        _groupService = groupService;
     }
 
     [HttpGet("{id:int}/matches")]
@@ -29,17 +23,8 @@ public class GroupController : ControllerBase
     {
         try
         {
-            var matches = await _matchRepo.GetAllAsync(
-                include: q => q
-                    .Include(m => m.Board)
-                    .Include(m => m.Participants)
-                        .ThenInclude(p => p.TournamentPlayer)
-                            .ThenInclude(tp => tp.Player),
-                predicate: m => m.GroupId == id,
-                splitQuery: true,
-                cancellationToken: cancellationToken);
-
-            return Ok(matches.AdaptTraced<List<MatchDto>>(_mapper));
+            var matches = await _groupService.GetMatchesByGroupIdAsync(id, cancellationToken);
+            return Ok(matches);
         }
         catch (Exception ex)
         {

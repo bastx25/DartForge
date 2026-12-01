@@ -1,6 +1,6 @@
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
 using DartForge.Contracts.MatchMaker;
-using DartForge.EF.DAL;
 using DartForge.EF.Models;
 using DartForge.Shared.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -9,13 +9,13 @@ namespace DartForge.Api.Services
 {
     public class MatchMakerService : IMatchMakerService
     {
-        private readonly DFDbContext _context;
+        private readonly IUnitOfWork _uow;
         private readonly Random _random = Random.Shared;
         private readonly IBoardService _boardService;
 
-        public MatchMakerService(DFDbContext context, IBoardService boardService)
+        public MatchMakerService(IUnitOfWork uow, IBoardService boardService)
         {
-            _context = context;
+            _uow = uow;
             _boardService = boardService;
         }
 
@@ -28,10 +28,14 @@ namespace DartForge.Api.Services
 
             await SetTournamentPlayersAsync(tournamentId, options.PlayerIds);
 
-            var tournament = await _context.Tournaments
-                .Include(t => t.TournamentPlayers)
-                .Include(t => t.Configurations)
-                .FirstOrDefaultAsync(t => t.Id == tournamentId);
+            var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
+                include: q => q
+                    .Include(t => t.TournamentPlayers)
+                    .Include(t => t.Configurations),
+                predicate: t => t.Id == tournamentId,
+                take: 1,
+                asNoTracking: false);
+            var tournament = tournaments.FirstOrDefault();
 
             #region Validation
             if (tournament == null)
@@ -76,8 +80,8 @@ namespace DartForge.Api.Services
                     "Die Anzahl der Qualifikanten pro Gruppe ist größer als die maximal mögliche Gruppengröße.");
             }
 
-            var hasGeneratedData = await _context.Groups.AnyAsync(g => g.TournamentId == tournamentId)
-                || await _context.Brackets.AnyAsync(r => r.TournamentId == tournamentId);
+            var hasGeneratedData = await _uow.Repository<Group>().AnyAsync(g => g.TournamentId == tournamentId)
+                || await _uow.Repository<Bracket>().AnyAsync(r => r.TournamentId == tournamentId);
             if (hasGeneratedData)
                 throw new InvalidOperationException("Für dieses Turnier wurden bereits Gruppen oder Runden generiert.");
             #endregion Validation
@@ -120,8 +124,8 @@ namespace DartForge.Api.Services
             await ScheduleGroupMatches(groups);
             await _boardService.SetBoards(groups, startTime, matchDuration, breakMinutes, tournament.OwnerId);
 
-            await _context.Groups.AddRangeAsync(groups);
-            await _context.SaveChangesAsync();
+            await _uow.Repository<Group>().AddRangeAsync(groups);
+            await _uow.SaveChangesAsync();
         }
 
         public async Task SaveManualGroupsAsync(int tournamentId, ManualGroupSetupDto dto)
@@ -157,10 +161,14 @@ namespace DartForge.Api.Services
 
             await SetTournamentPlayersAsync(tournamentId, allPlayerIds);
 
-            var tournament = await _context.Tournaments
-                .Include(t => t.TournamentPlayers)
-                .Include(t => t.Configurations)
-                .FirstOrDefaultAsync(t => t.Id == tournamentId);
+            var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
+                include: q => q
+                    .Include(t => t.TournamentPlayers)
+                    .Include(t => t.Configurations),
+                predicate: t => t.Id == tournamentId,
+                take: 1,
+                asNoTracking: false);
+            var tournament = tournaments.FirstOrDefault();
 
             if (tournament == null)
                 throw new KeyNotFoundException($"Turnier {tournamentId} wurde nicht gefunden.");
@@ -213,8 +221,8 @@ namespace DartForge.Api.Services
                 latestConfig.KnockoutDrawMode = dto.KnockoutDrawMode;
             }
 
-            await _context.Groups.AddRangeAsync(groups);
-            await _context.SaveChangesAsync();
+            await _uow.Repository<Group>().AddRangeAsync(groups);
+            await _uow.SaveChangesAsync();
         }
 
         private async Task ScheduleGroupMatches(List<Group> groups)
@@ -255,7 +263,7 @@ namespace DartForge.Api.Services
                     });
                 }
 
-                await _context.Matches.AddAsync(match);
+                await _uow.Repository<Match>().AddAsync(match);
             }
         }
 
@@ -265,10 +273,10 @@ namespace DartForge.Api.Services
             var qualifiedPlayers = await CheckAndHandleForTiebreaks(tournamentId, options);
 
             // Prüfen, ob noch unvollständige Tiebreaker existieren
-            var hasUnfinishedTiebreakers = await _context.Groups
-                .AnyAsync(g => g.TournamentId == tournamentId
-                    && g.Name.Contains(MatchStatus.Tiebreaker.ToString())
-                    && g.Matches.Any(m => m.Status != MatchStatus.Completed));
+            var hasUnfinishedTiebreakers = await _uow.Repository<Group>().AnyAsync(g =>
+                g.TournamentId == tournamentId
+                && g.Name.Contains(MatchStatus.Tiebreaker.ToString())
+                && g.Matches.Any(m => m.Status != MatchStatus.Completed));
 
             if (hasUnfinishedTiebreakers)
             {
@@ -307,10 +315,10 @@ namespace DartForge.Api.Services
             if (options.KnockoutDrawMode == KnockoutDrawMode.RankedSeeding)
             {
                 // Ergebnisse und Gruppenplatzierungen aller Gruppen laden
-                var groups = await _context.Groups
-                    .Where(g => g.TournamentId == tournamentId)
-                    .Include(g => g.Matches)
-                    .ToListAsync();
+                var groups = (await _uow.Repository<Group>().GetAllAsync(
+                    include: q => q.Include(g => g.Matches),
+                    predicate: g => g.TournamentId == tournamentId,
+                    asNoTracking: false)).ToList();
 
                 var groupResults = await GetGroupResults(groups);
                 var playerStatsMap = groupResults
@@ -425,7 +433,7 @@ namespace DartForge.Api.Services
                 braket.Matches = matches;
             }
 
-            var tournament = await _context.Tournaments.FindAsync(tournamentId);
+            var tournament = await _uow.Repository<Tournament>().GetByKeyAsync(tournamentId);
             await _boardService.SetBoards(
                 brakets,
                 options.StartTime ?? DateTimeOffset.UtcNow,
@@ -433,8 +441,8 @@ namespace DartForge.Api.Services
                 options.BreakBetweenMatchesMinutes ?? 5,
                 tournament?.OwnerId);
 
-            await _context.Brackets.AddRangeAsync(brakets);
-            await _context.SaveChangesAsync();
+            await _uow.Repository<Bracket>().AddRangeAsync(brakets);
+            await _uow.SaveChangesAsync();
 
             // Freilose (Byes) automatisch in die nächste Runde vorrücken
             foreach (var byeMatch in byeMatches)
@@ -499,10 +507,14 @@ namespace DartForge.Api.Services
 
         private async Task<List<TournamentPlayer>> CheckAndHandleForTiebreaks(int tournamentId, GenerateGroupsDto options)
         {
-            var tournament = await _context.Tournaments
-                .Include(t => t.TournamentPlayers)
-                .Include(t => t.Configurations)
-                .FirstOrDefaultAsync(t => t.Id == tournamentId);
+            var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
+                include: q => q
+                    .Include(t => t.TournamentPlayers)
+                    .Include(t => t.Configurations),
+                predicate: t => t.Id == tournamentId,
+                take: 1,
+                asNoTracking: false);
+            var tournament = tournaments.FirstOrDefault();
 
             #region Validation
 
@@ -516,7 +528,10 @@ namespace DartForge.Api.Services
             await DeleteAllTournamentBracketsAsync(tournamentId);
 
             //var groups = await _groupRepo.GetGroupsAsync(tournamentId);
-            var groups = await _context.Groups.Where(g => g.TournamentId == tournamentId).Include(g => g.Matches).ToListAsync();
+            var groups = (await _uow.Repository<Group>().GetAllAsync(
+                include: q => q.Include(g => g.Matches),
+                predicate: g => g.TournamentId == tournamentId,
+                asNoTracking: false)).ToList();
 
             var groupPhaseEnd = groups
                     .SelectMany(g => g.Matches)
@@ -632,12 +647,12 @@ namespace DartForge.Api.Services
                         matchDuration,
                         breakMinutes);
 
-                await _context.Groups.AddAsync(createdTiebreakerGroup);
+                await _uow.Repository<Group>().AddAsync(createdTiebreakerGroup);
             }
 
             options.StartTime = startTime.AddMinutes(matchDuration).AddMinutes(breakMinutes);
 
-            await _context.SaveChangesAsync();
+            await _uow.SaveChangesAsync();
 
             return allQualifiedPlayers;
         }
@@ -667,17 +682,20 @@ namespace DartForge.Api.Services
 
         private async Task<Group> CreateTiebreakerGroup(int tournamentId, string name ,List<TournamentPlayer> tiebreakPlayers, DateTimeOffset startTime, int matchDuration, int breakMinutes)
         {
-            //TODO: Map Time and Board to Tiebreakers
+            var existingGroups = await _uow.Repository<Group>().GetAllAsync(
+                predicate: x => x.TournamentId == tournamentId);
+            var nextSequence = existingGroups.Count > 0 ? existingGroups.Max(x => x.Sequence) + 1 : 1;
+
             var groups = new List<Group> { new Group { 
                 TournamentId = tournamentId,
-                Sequence = _context.Groups.Where(x=> x.TournamentId == tournamentId).Max(x => x.Sequence) + 1,
+                Sequence = nextSequence,
                 Name = name, 
                 TournamentPlayers = tiebreakPlayers,
             }};
                 
             await ScheduleGroupMatches(groups);
 
-            var tournament = await _context.Tournaments.FindAsync(tournamentId);
+            var tournament = await _uow.Repository<Tournament>().GetByKeyAsync(tournamentId);
             await _boardService.SetBoards(groups, startTime, matchDuration, breakMinutes, tournament?.OwnerId);
 
             return groups.First();
@@ -697,18 +715,19 @@ namespace DartForge.Api.Services
                     continue;
                 }
 
-                var matches = await _context.Matches
-                    .Where(m => m.GroupId == group.Id)
-                    .Include(m => m.Participants)
-                        .ThenInclude(p => p.TournamentPlayer)
-                            .ThenInclude(tp => tp.Player)
-                    .ToListAsync();
+                var matches = (await _uow.Repository<Match>().GetAllAsync(
+                    include: q => q
+                        .Include(m => m.Participants)
+                            .ThenInclude(p => p.TournamentPlayer)
+                                .ThenInclude(tp => tp.Player),
+                    predicate: m => m.GroupId == group.Id,
+                    splitQuery: true)).ToList();
 
                 // Alle Spieler der Gruppe ermitteln
-                var groupPlayers = await _context.TournamentPlayers
-                    .Where(tp => tp.GroupId == group.Id && tp.TournamentId == group.TournamentId)
-                    .Include(tp => tp.Player)
-                    .ToListAsync();
+                var groupPlayers = (await _uow.Repository<TournamentPlayer>().GetAllAsync(
+                    include: q => q.Include(tp => tp.Player),
+                    predicate: tp => tp.GroupId == group.Id && tp.TournamentId == group.TournamentId,
+                    asNoTracking: false)).ToList();
 
                 // Falls noch keine GroupPlayers explizit gespeichert sind, aus Match-Teilnehmern ermitteln
                 if (!groupPlayers.Any())
@@ -881,13 +900,17 @@ namespace DartForge.Api.Services
 
         public async Task AdvanceKnockoutAsync(int matchId)
         {
-            var match = await _context.Matches
-                .Include(m => m.Bracket)
-                    .ThenInclude(r => r!.Tournament)
-                .Include(m => m.Participants)
-                    .ThenInclude(p => p.TournamentPlayer)
-                        .ThenInclude(tp => tp.Player)
-                .FirstOrDefaultAsync(m => m.Id == matchId);
+            var match = await _uow.Repository<Match>().GetByKeyAsync(
+                include: q => q
+                    .Include(m => m.Bracket)
+                        .ThenInclude(r => r!.Tournament)
+                    .Include(m => m.Participants)
+                        .ThenInclude(p => p.TournamentPlayer)
+                            .ThenInclude(tp => tp.Player),
+                asNoTracking: false,
+                splitQuery: true,
+                CancellationToken.None,
+                matchId);
 
             if (match != null && match.Status == MatchStatus.Completed && match.Participants.Any(p => p.IsWinner))
             {
@@ -1007,7 +1030,7 @@ namespace DartForge.Api.Services
 
         public async Task AdvanceWinner(Match match)
         {
-            var braket = match.Bracket ?? await _context.Brackets.FirstOrDefaultAsync(b => b.Id == match.BracketId);
+            var braket = match.Bracket ?? await _uow.Repository<Bracket>().GetByKeyAsync(match.BracketId!);
             if (braket == null)
             {
                 return;
@@ -1016,11 +1039,13 @@ namespace DartForge.Api.Services
             var winner = match.Participants.FirstOrDefault(p => p.IsWinner);
             if (winner == null) return;
 
-            var brakets = await _context.Brackets
-                .Where(b => b.TournamentId == braket.TournamentId)
-                .Include(b => b.Matches)
-                    .ThenInclude(m => m.Participants)
-                .ToListAsync();
+            var brakets = (await _uow.Repository<Bracket>().GetAllAsync(
+                include: q => q
+                    .Include(b => b.Matches)
+                        .ThenInclude(m => m.Participants),
+                predicate: b => b.TournamentId == braket.TournamentId,
+                splitQuery: true,
+                asNoTracking: false)).ToList();
 
             var curBracket = brakets.FirstOrDefault(b => b.Id == braket.Id);
             if (curBracket == null) return;
@@ -1059,15 +1084,15 @@ namespace DartForge.Api.Services
                     IsWinner = false
                 });
 
-                await _context.SaveChangesAsync();
+                await _uow.SaveChangesAsync();
             }
         }
 
         private async Task DeleteAllTournamentGroupsAsync(int tournamentId)
         {
-            var tournamentPlayers = await _context.TournamentPlayers
-                .Where(tp => tp.TournamentId == tournamentId && tp.GroupId != null)
-                .ToListAsync();
+            var tournamentPlayers = await _uow.Repository<TournamentPlayer>().GetAllAsync(
+                predicate: tp => tp.TournamentId == tournamentId && tp.GroupId != null,
+                asNoTracking: false);
 
             foreach (var tp in tournamentPlayers)
             {
@@ -1075,48 +1100,48 @@ namespace DartForge.Api.Services
                 tp.Group = null;
             }
 
-            var groupMatches = await _context.Matches
-                .Where(m => m.Group != null && m.Group.TournamentId == tournamentId)
-                .ToListAsync();
+            var groupMatches = await _uow.Repository<Match>().GetAllAsync(
+                predicate: m => m.Group != null && m.Group.TournamentId == tournamentId,
+                asNoTracking: false);
 
             if (groupMatches.Count > 0)
             {
-                _context.Matches.RemoveRange(groupMatches);
+                _uow.Repository<Match>().RemoveRange(groupMatches);
             }
 
-            var groups = await _context.Groups
-                .Where(g => g.TournamentId == tournamentId)
-                .ToListAsync();
+            var groups = await _uow.Repository<Group>().GetAllAsync(
+                predicate: g => g.TournamentId == tournamentId,
+                asNoTracking: false);
 
             if (groups.Count > 0)
             {
-                _context.Groups.RemoveRange(groups);
+                _uow.Repository<Group>().RemoveRange(groups);
             }
 
-            await _context.SaveChangesAsync();
+            await _uow.SaveChangesAsync();
         }
 
         private async Task DeleteAllTournamentBracketsAsync(int tournamentId)
         {
-            var bracketMatches = await _context.Matches
-                .Where(m => m.Bracket != null && m.Bracket.TournamentId == tournamentId)
-                .ToListAsync();
+            var bracketMatches = await _uow.Repository<Match>().GetAllAsync(
+                predicate: m => m.Bracket != null && m.Bracket.TournamentId == tournamentId,
+                asNoTracking: false);
 
             if (bracketMatches.Count > 0)
             {
-                _context.Matches.RemoveRange(bracketMatches);
+                _uow.Repository<Match>().RemoveRange(bracketMatches);
             }
 
-            var brackets = await _context.Brackets
-                .Where(b => b.TournamentId == tournamentId)
-                .ToListAsync();
+            var brackets = await _uow.Repository<Bracket>().GetAllAsync(
+                predicate: b => b.TournamentId == tournamentId,
+                asNoTracking: false);
 
             if (brackets.Count > 0)
             {
-                _context.Brackets.RemoveRange(brackets);
+                _uow.Repository<Bracket>().RemoveRange(brackets);
             }
 
-            await _context.SaveChangesAsync();
+            await _uow.SaveChangesAsync();
         }
 
         private async Task SetTournamentPlayersAsync(int tournamentId, IEnumerable<int>? playerIds)
@@ -1132,10 +1157,9 @@ namespace DartForge.Api.Services
                 return;
             }
 
-            var existingPlayerIds = await _context.TournamentPlayers
-                .Where(tp => tp.TournamentId == tournamentId)
-                .Select(tp => tp.PlayerId)
-                .ToHashSetAsync();
+            var existingPlayers = await _uow.Repository<TournamentPlayer>().GetAllAsync(
+                predicate: tp => tp.TournamentId == tournamentId);
+            var existingPlayerIds = existingPlayers.Select(tp => tp.PlayerId).ToHashSet();
 
             var newEntries = distinctIds
                 .Where(id => !existingPlayerIds.Contains(id))
@@ -1148,8 +1172,8 @@ namespace DartForge.Api.Services
 
             if (newEntries.Count > 0)
             {
-                await _context.TournamentPlayers.AddRangeAsync(newEntries);
-                await _context.SaveChangesAsync();
+                await _uow.Repository<TournamentPlayer>().AddRangeAsync(newEntries);
+                await _uow.SaveChangesAsync();
             }
         }
 

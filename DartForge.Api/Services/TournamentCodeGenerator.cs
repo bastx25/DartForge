@@ -1,21 +1,21 @@
 using System.Security.Cryptography;
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
-using DartForge.EF.DAL;
-using Microsoft.EntityFrameworkCore;
+using DartForge.EF.Models;
 
 namespace DartForge.Api.Services
 {
     public class TournamentCodeGenerator : ITournamentCodeGenerator
     {
-        private readonly DFDbContext _context;
+        private readonly IRepository<Tournament> _tournamentRepo;
         // Unambiguous characters: no 0/O, 1/I, L
         private const string Chars = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
         private const int CodeLength = 6;
         private const string Prefix = "DART-";
 
-        public TournamentCodeGenerator(DFDbContext context)
+        public TournamentCodeGenerator(IRepository<Tournament> tournamentRepo)
         {
-            _context = context;
+            _tournamentRepo = tournamentRepo;
         }
 
         public async Task<string> GenerateUniqueTournamentCodeAsync()
@@ -26,7 +26,7 @@ namespace DartForge.Api.Services
                 var randomPart = GenerateRandomString(CodeLength);
                 var candidate = $"{Prefix}{randomPart}";
 
-                var exists = await _context.Tournaments.AnyAsync(t => t.Code == candidate);
+                var exists = await _tournamentRepo.AnyAsync(t => t.Code == candidate);
                 if (!exists)
                 {
                     return candidate;

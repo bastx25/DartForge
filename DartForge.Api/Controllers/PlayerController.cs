@@ -1,11 +1,9 @@
-using DartForge.Api.Infrastructure;
+using System.Security.Claims;
+using DartForge.Api.Interfaces;
 using DartForge.Contracts.Players;
-using DartForge.EF.Models;
-using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Security.Claims;
 
 namespace DartForge.Api.Controllers;
 
@@ -14,13 +12,11 @@ namespace DartForge.Api.Controllers;
 [ApiController]
 public class PlayerController : ControllerBase
 {
-    private readonly IRepository<Player> _playerRepo;
-    private readonly IMapper _mapper;
+    private readonly IPlayerService _playerService;
 
-    public PlayerController(IRepository<Player> playerRepo, IMapper mapper)
+    public PlayerController(IPlayerService playerService)
     {
-        _playerRepo = playerRepo;
-        _mapper = mapper;
+        _playerService = playerService;
     }
 
     private string GetCurrentOwnerId()
@@ -34,11 +30,8 @@ public class PlayerController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var players = await _playerRepo.GetAllAsync(
-            predicate: p => p.OwnerId == userId,
-            cancellationToken: cancellationToken);
-
-        return Ok(players.AdaptTraced<List<PlayerDto>>(_mapper));
+        var players = await _playerService.GetAllAsync(userId, cancellationToken);
+        return Ok(players);
     }
 
     [HttpGet("{id:int}")]
@@ -47,13 +40,13 @@ public class PlayerController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var player = await _playerRepo.GetByKeyAsync(cancellationToken, id);
-        if (player is null || player.OwnerId != userId)
+        var player = await _playerService.GetByIdAsync(id, userId, cancellationToken);
+        if (player is null)
         {
             return NotFound(new { message = "Spieler nicht gefunden oder Zugriff verweigert." });
         }
 
-        return Ok(player.AdaptTraced<PlayerDto>(_mapper));
+        return Ok(player);
     }
 
     [HttpPost]
@@ -62,11 +55,15 @@ public class PlayerController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var playerEntity = playerDto.AdaptTraced<Player>(_mapper);
-        playerEntity.OwnerId = userId;
-
-        var createdPlayer = await _playerRepo.AddAsync(playerEntity, cancellationToken);
-        return Ok(createdPlayer.AdaptTraced<PlayerDto>(_mapper));
+        try
+        {
+            var createdPlayer = await _playerService.CreateAsync(playerDto, userId, cancellationToken);
+            return Ok(createdPlayer);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpPut("{id:int}")]
@@ -76,20 +73,20 @@ public class PlayerController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var existingPlayer = await _playerRepo.GetByKeyAsync(cancellationToken, id);
-        if (existingPlayer is null || existingPlayer.OwnerId != userId)
+        try
         {
-            return NotFound(new { message = "Spieler nicht gefunden oder Zugriff verweigert." });
+            var updatedPlayer = await _playerService.UpdateAsync(id, playerDto, userId, cancellationToken);
+            if (updatedPlayer is null)
+            {
+                return NotFound(new { message = "Spieler nicht gefunden oder Zugriff verweigert." });
+            }
+
+            return Ok(updatedPlayer);
         }
-
-        Player? updatedPlayer = null;
-        await _playerRepo.UpdateAsync(entity =>
+        catch (InvalidOperationException ex)
         {
-            playerDto.AdaptTraced(entity, _mapper);
-            updatedPlayer = entity;
-        }, cancellationToken, id);
-
-        return Ok(updatedPlayer!.AdaptTraced<PlayerDto>(_mapper));
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpDelete("{id:int}")]
@@ -98,15 +95,9 @@ public class PlayerController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var existingPlayer = await _playerRepo.GetByKeyAsync(cancellationToken, id);
-        if (existingPlayer is null || existingPlayer.OwnerId != userId)
-        {
-            return BadRequest("Spieler konnte nicht gelöscht werden! Ist der Spieler noch in einem Turnier?");
-        }
-
         try
         {
-            var success = await _playerRepo.DeleteAsync(cancellationToken, id);
+            var success = await _playerService.DeleteAsync(id, userId, cancellationToken);
             if (!success)
             {
                 return BadRequest("Spieler konnte nicht gelöscht werden! Ist der Spieler noch in einem Turnier?");

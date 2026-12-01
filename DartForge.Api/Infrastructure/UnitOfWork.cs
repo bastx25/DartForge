@@ -6,14 +6,13 @@ namespace DartForge.Api.Infrastructure
 {
     public sealed class UnitOfWork : IUnitOfWork
     {
-        private readonly IDbContextFactory<DFDbContext> _contextFactory;
+        private readonly DFDbContext _context;
         private readonly Dictionary<Type, object> _repositories = new();
-        private DFDbContext? _context;
         private bool _disposed;
 
-        public UnitOfWork(IDbContextFactory<DFDbContext> contextFactory)
+        public UnitOfWork(DFDbContext context)
         {
-            _contextFactory = contextFactory ?? throw new ArgumentNullException(nameof(contextFactory));
+            _context = context ?? throw new ArgumentNullException(nameof(context));
         }
 
         /// <inheritdoc/>
@@ -27,7 +26,6 @@ namespace DartForge.Api.Infrastructure
                 return (IRepository<TEntity>)existing;
             }
 
-            _context ??= _contextFactory.CreateDbContext();
             var repository = new Repository<TEntity>(_context);
             _repositories[entityType] = repository;
             return repository;
@@ -37,11 +35,6 @@ namespace DartForge.Api.Infrastructure
         public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-
-            if (_context is null)
-            {
-                return 0;
-            }
 
             using var activity = RepositoryActivitySource.Instance.StartActivity(
                 "UnitOfWork.SaveChangesAsync",
@@ -62,21 +55,16 @@ namespace DartForge.Api.Infrastructure
         }
 
         /// <inheritdoc/>
-        public async ValueTask DisposeAsync()
+        public ValueTask DisposeAsync()
         {
             if (_disposed)
             {
-                return;
+                return ValueTask.CompletedTask;
             }
 
             _disposed = true;
             _repositories.Clear();
-
-            if (_context is not null)
-            {
-                await _context.DisposeAsync();
-                _context = null;
-            }
+            return ValueTask.CompletedTask;
         }
     }
 }

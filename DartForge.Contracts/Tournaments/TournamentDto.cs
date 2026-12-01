@@ -1,3 +1,5 @@
+using DartForge.Contracts.Brackets;
+using DartForge.Contracts.Groups;
 using DartForge.Shared.Enums;
 
 namespace DartForge.Contracts.Tournaments;
@@ -13,6 +15,15 @@ public class TournamentDto
     public TournamentStatus Status { get; set; }
     public DateTimeOffset StartDate { get; set; }
     public TournamentConfigDto? Config { get; set; }
+}
+
+public class TournamentDetailDto : TournamentDto
+{
+    public string? LocationName { get; set; }
+    public int PlayerCount { get; set; }
+    public List<TournamentConfigDto> Configurations { get; set; } = new();
+    public List<GroupDto> Groups { get; set; } = new();
+    public List<BracketDto> Brackets { get; set; } = new();
 }
 
 public class CreateTournamentDto

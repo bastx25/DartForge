@@ -1,13 +1,8 @@
-using DartForge.Api.Infrastructure;
+using System.Security.Claims;
 using DartForge.Api.Interfaces;
 using DartForge.Contracts.Brackets;
-using DartForge.Contracts.Matches;
-using DartForge.EF.Models;
-using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using System.Security.Claims;
 
 namespace DartForge.Api.Controllers;
 
@@ -16,21 +11,11 @@ namespace DartForge.Api.Controllers;
 [ApiController]
 public class BracketController : ControllerBase
 {
-    private readonly IRepository<Bracket> _braketRepo;
-    private readonly IRepository<Match> _matchRepo;
-    private readonly ITournamentAuthorizationService _authService;
-    private readonly IMapper _mapper;
+    private readonly IBracketService _bracketService;
 
-    public BracketController(
-        IRepository<Bracket> braketRepo,
-        IRepository<Match> matchRepo,
-        ITournamentAuthorizationService authService,
-        IMapper mapper)
+    public BracketController(IBracketService bracketService)
     {
-        _braketRepo = braketRepo;
-        _matchRepo = matchRepo;
-        _authService = authService;
-        _mapper = mapper;
+        _bracketService = bracketService;
     }
 
     private string GetCurrentOwnerId()
@@ -45,17 +30,13 @@ public class BracketController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasTournamentAccessAsync(tournamentId, userId);
-        if (!hasAccess)
+        var brackets = await _bracketService.GetByTournamentAsync(tournamentId, userId, cancellationToken);
+        if (brackets is null)
         {
             return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
         }
 
-        var brakets = await _braketRepo.GetAllAsync(
-            predicate: b => b.TournamentId == tournamentId,
-            cancellationToken: cancellationToken);
-
-        return Ok(brakets.AdaptTraced<List<BracketDto>>(_mapper));
+        return Ok(brackets);
     }
 
     [HttpGet("{id:int}")]
@@ -64,19 +45,13 @@ public class BracketController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasBracketAccessAsync(id, userId);
-        if (!hasAccess)
+        var bracket = await _bracketService.GetByIdAsync(id, userId, cancellationToken);
+        if (bracket is null)
         {
             return NotFound(new { message = "Bracket nicht gefunden oder Zugriff verweigert." });
         }
 
-        var braket = await _braketRepo.GetByKeyAsync(cancellationToken, id);
-        if (braket is null)
-        {
-            return NotFound();
-        }
-
-        return Ok(braket.AdaptTraced<BracketDto>(_mapper));
+        return Ok(bracket);
     }
 
     [HttpPost]
@@ -85,16 +60,13 @@ public class BracketController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasTournamentAccessAsync(dto.TournamentId, userId);
-        if (!hasAccess)
+        var created = await _bracketService.CreateAsync(dto, userId, cancellationToken);
+        if (created is null)
         {
             return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
         }
 
-        var entity = dto.AdaptTraced<Bracket>(_mapper);
-        var created = await _braketRepo.AddAsync(entity, cancellationToken);
-
-        return CreatedAtAction(nameof(GetById), new { id = created.Id }, created.AdaptTraced<BracketDto>(_mapper));
+        return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
     [HttpPut("{id:int}")]
@@ -104,20 +76,10 @@ public class BracketController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasBracketAccessAsync(id, userId);
-        if (!hasAccess)
-        {
-            return NotFound(new { message = "Bracket nicht gefunden oder Zugriff verweigert." });
-        }
-
-        var updated = await _braketRepo.UpdateAsync(
-            entity => dto.AdaptTraced(entity, _mapper),
-            cancellationToken,
-            id);
-
+        var updated = await _bracketService.UpdateAsync(id, dto, userId, cancellationToken);
         if (!updated)
         {
-            return NotFound();
+            return NotFound(new { message = "Bracket nicht gefunden oder Zugriff verweigert." });
         }
 
         return NoContent();
@@ -129,16 +91,10 @@ public class BracketController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasBracketAccessAsync(id, userId);
-        if (!hasAccess)
+        var deleted = await _bracketService.DeleteAsync(id, userId, cancellationToken);
+        if (!deleted)
         {
             return NotFound(new { message = "Bracket nicht gefunden oder Zugriff verweigert." });
-        }
-
-        var success = await _braketRepo.DeleteAsync(cancellationToken, id);
-        if (!success)
-        {
-            return NotFound();
         }
 
         return NoContent();
@@ -152,17 +108,8 @@ public class BracketController : ControllerBase
     {
         try
         {
-            var matches = await _matchRepo.GetAllAsync(
-                include: q => q
-                    .Include(m => m.Board)
-                    .Include(m => m.Participants)
-                        .ThenInclude(p => p.TournamentPlayer)
-                            .ThenInclude(tp => tp.Player),
-                predicate: m => m.BracketId == id,
-                splitQuery: true,
-                cancellationToken: cancellationToken);
-
-            return Ok(matches.AdaptTraced<List<MatchDto>>(_mapper));
+            var matches = await _bracketService.GetMatchesByBracketIdAsync(id, cancellationToken);
+            return Ok(matches);
         }
         catch (Exception ex)
         {

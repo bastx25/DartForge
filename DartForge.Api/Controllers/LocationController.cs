@@ -1,10 +1,8 @@
-using DartForge.Api.Infrastructure;
+using System.Security.Claims;
+using DartForge.Api.Interfaces;
 using DartForge.Contracts.Locations;
-using DartForge.EF.Models;
-using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
 
 namespace DartForge.Api.Controllers;
 
@@ -13,13 +11,11 @@ namespace DartForge.Api.Controllers;
 [ApiController]
 public class LocationController : ControllerBase
 {
-    private readonly IRepository<Location> _locationRepo;
-    private readonly IMapper _mapper;
+    private readonly ILocationService _locationService;
 
-    public LocationController(IRepository<Location> locationRepo, IMapper mapper)
+    public LocationController(ILocationService locationService)
     {
-        _locationRepo = locationRepo;
-        _mapper = mapper;
+        _locationService = locationService;
     }
 
     private string GetCurrentOwnerId()
@@ -33,11 +29,8 @@ public class LocationController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var locations = await _locationRepo.GetAllAsync(
-            predicate: l => l.OwnerId == userId,
-            cancellationToken: cancellationToken);
-
-        return Ok(locations.AdaptTraced<List<LocationDto>>(_mapper));
+        var locations = await _locationService.GetAllAsync(userId, cancellationToken);
+        return Ok(locations);
     }
 
     [HttpGet("{id:int}")]
@@ -46,13 +39,13 @@ public class LocationController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var location = await _locationRepo.GetByKeyAsync(cancellationToken, id);
-        if (location is null || location.OwnerId != userId)
+        var location = await _locationService.GetByIdAsync(id, userId, cancellationToken);
+        if (location is null)
         {
             return NotFound(new { message = "Austragungsort nicht gefunden oder Zugriff verweigert." });
         }
 
-        return Ok(location.AdaptTraced<LocationDto>(_mapper));
+        return Ok(location);
     }
 
     [HttpPost]
@@ -61,11 +54,8 @@ public class LocationController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var entity = dto.AdaptTraced<Location>(_mapper);
-        entity.OwnerId = userId;
-
-        var created = await _locationRepo.AddAsync(entity, cancellationToken);
-        return CreatedAtAction(nameof(GetById), new { id = created.Id }, created.AdaptTraced<LocationDto>(_mapper));
+        var created = await _locationService.CreateAsync(dto, userId, cancellationToken);
+        return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
     [HttpPut("{id:int}")]
@@ -75,20 +65,13 @@ public class LocationController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var existing = await _locationRepo.GetByKeyAsync(cancellationToken, id);
-        if (existing is null || existing.OwnerId != userId)
+        var updated = await _locationService.UpdateAsync(id, dto, userId, cancellationToken);
+        if (updated is null)
         {
             return NotFound(new { message = "Austragungsort nicht gefunden oder Zugriff verweigert." });
         }
 
-        Location? updatedLocation = null;
-        await _locationRepo.UpdateAsync(entity =>
-        {
-            dto.AdaptTraced(entity, _mapper);
-            updatedLocation = entity;
-        }, cancellationToken, id);
-
-        return Ok(updatedLocation!.AdaptTraced<LocationDto>(_mapper));
+        return Ok(updated);
     }
 
     [HttpDelete("{id:int}")]
@@ -97,13 +80,12 @@ public class LocationController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var existing = await _locationRepo.GetByKeyAsync(cancellationToken, id);
-        if (existing is null || existing.OwnerId != userId)
+        var deleted = await _locationService.DeleteAsync(id, userId, cancellationToken);
+        if (!deleted)
         {
             return NotFound(new { message = "Austragungsort nicht gefunden oder Zugriff verweigert." });
         }
 
-        await _locationRepo.DeleteAsync(cancellationToken, id);
         return NoContent();
     }
 }

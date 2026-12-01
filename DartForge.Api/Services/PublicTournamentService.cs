@@ -2,9 +2,9 @@ using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
 using DartForge.Contracts.Brackets;
 using DartForge.Contracts.Groups;
+using DartForge.Contracts.Matches;
 using DartForge.Contracts.Public;
 using DartForge.Contracts.Tournaments;
-using DartForge.EF.DAL;
 using DartForge.EF.Models;
 using DartForge.Shared.Enums;
 using MapsterMapper;
@@ -14,12 +14,12 @@ namespace DartForge.Api.Services
 {
     public class PublicTournamentService : IPublicTournamentService
     {
-        private readonly DFDbContext _context;
+        private readonly IUnitOfWork _uow;
         private readonly IMapper _mapper;
 
-        public PublicTournamentService(DFDbContext context, IMapper mapper)
+        public PublicTournamentService(IUnitOfWork uow, IMapper mapper)
         {
-            _context = context;
+            _uow = uow;
             _mapper = mapper;
         }
 
@@ -29,11 +29,12 @@ namespace DartForge.Api.Services
 
             var normalizedCode = code.Trim().ToUpperInvariant();
 
-            var tournament = await _context.Tournaments
-                .Include(t => t.Configurations)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.Code == normalizedCode);
+            var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
+                include: q => q.Include(t => t.Configurations),
+                predicate: t => t.Code == normalizedCode,
+                take: 1);
 
+            var tournament = tournaments.FirstOrDefault();
             if (tournament == null) return null;
 
             return await BuildPublicTournamentDtoAsync(tournament);
@@ -41,10 +42,12 @@ namespace DartForge.Api.Services
 
         public async Task<PublicTournamentDto?> GetTournamentByIdAsync(int id)
         {
-            var tournament = await _context.Tournaments
-                .Include(t => t.Configurations)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.Id == id);
+            var tournament = await _uow.Repository<Tournament>().GetByKeyAsync(
+                include: q => q.Include(t => t.Configurations),
+                asNoTracking: true,
+                splitQuery: false,
+                CancellationToken.None,
+                id);
 
             if (tournament == null) return null;
 
@@ -53,17 +56,14 @@ namespace DartForge.Api.Services
 
         private async Task<PublicTournamentDto> BuildPublicTournamentDtoAsync(Tournament tournament)
         {
-            var groups = await _context.Groups
-                .Where(g => g.TournamentId == tournament.Id)
-                .OrderBy(g => g.Sequence)
-                .AsNoTracking()
-                .ToListAsync();
+            var groups = await _uow.Repository<Group>().GetAllAsync(
+                predicate: g => g.TournamentId == tournament.Id,
+                sortBy: nameof(Group.Sequence));
 
-            var brackets = await _context.Brackets
-                .Where(b => b.TournamentId == tournament.Id)
-                .OrderByDescending(b => b.Sequence)
-                .AsNoTracking()
-                .ToListAsync();
+            var brackets = await _uow.Repository<Bracket>().GetAllAsync(
+                predicate: b => b.TournamentId == tournament.Id,
+                sortBy: nameof(Bracket.Sequence),
+                descending: true);
 
             var latestConfig = tournament.Configurations
                 .OrderByDescending(c => c.VersionNr)
@@ -85,15 +85,56 @@ namespace DartForge.Api.Services
 
         public async Task<IEnumerable<TournamentDto>> GetActivePublicTournamentsAsync()
         {
-            var activeTournaments = await _context.Tournaments
-                .Include(t => t.Configurations)
-                .Where(t => t.Status == TournamentStatus.InProgress || t.Status == TournamentStatus.Draft)
-                .OrderByDescending(t => t.StartDate)
-                .Take(50)
-                .AsNoTracking()
-                .ToListAsync();
+            var activeTournaments = await _uow.Repository<Tournament>().GetAllAsync(
+                include: q => q.Include(t => t.Configurations),
+                predicate: t => t.Status == TournamentStatus.InProgress || t.Status == TournamentStatus.Draft,
+                sortBy: nameof(Tournament.StartDate),
+                descending: true,
+                take: 50);
 
             return activeTournaments.AdaptTraced<List<TournamentDto>>(_mapper);
+        }
+
+        public async Task<IReadOnlyList<MatchDto>?> GetGroupMatchesAsync(string code, int groupId, CancellationToken cancellationToken = default)
+        {
+            var tournament = await GetTournamentByCodeAsync(code);
+            if (tournament is null || !tournament.Groups.Any(g => g.Id == groupId))
+            {
+                return null;
+            }
+
+            var matches = await _uow.Repository<Match>().GetAllAsync(
+                include: q => q
+                    .Include(m => m.Board)
+                    .Include(m => m.Participants)
+                        .ThenInclude(p => p.TournamentPlayer)
+                            .ThenInclude(tp => tp.Player),
+                predicate: m => m.GroupId == groupId,
+                splitQuery: true,
+                cancellationToken: cancellationToken);
+
+            return matches.AdaptTraced<List<MatchDto>>(_mapper);
+        }
+
+        public async Task<IReadOnlyList<MatchDto>?> GetBracketMatchesAsync(string code, int bracketId, CancellationToken cancellationToken = default)
+        {
+            var tournament = await GetTournamentByCodeAsync(code);
+            if (tournament is null || !tournament.Brackets.Any(b => b.Id == bracketId))
+            {
+                return null;
+            }
+
+            var matches = await _uow.Repository<Match>().GetAllAsync(
+                include: q => q
+                    .Include(m => m.Board)
+                    .Include(m => m.Participants)
+                        .ThenInclude(p => p.TournamentPlayer)
+                            .ThenInclude(tp => tp.Player),
+                predicate: m => m.BracketId == bracketId,
+                splitQuery: true,
+                cancellationToken: cancellationToken);
+
+            return matches.AdaptTraced<List<MatchDto>>(_mapper);
         }
     }
 }

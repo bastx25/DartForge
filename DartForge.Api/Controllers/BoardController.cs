@@ -1,11 +1,8 @@
-using DartForge.Api.Infrastructure;
+using System.Security.Claims;
 using DartForge.Api.Interfaces;
 using DartForge.Contracts.Boards;
-using DartForge.EF.Models;
-using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.Security.Claims;
 
 namespace DartForge.Api.Controllers;
 
@@ -14,18 +11,11 @@ namespace DartForge.Api.Controllers;
 [ApiController]
 public class BoardController : ControllerBase
 {
-    private readonly IRepository<Board> _boardRepo;
-    private readonly ITournamentAuthorizationService _authService;
-    private readonly IMapper _mapper;
+    private readonly IBoardService _boardService;
 
-    public BoardController(
-        IRepository<Board> boardRepo,
-        ITournamentAuthorizationService authService,
-        IMapper mapper)
+    public BoardController(IBoardService boardService)
     {
-        _boardRepo = boardRepo;
-        _authService = authService;
-        _mapper = mapper;
+        _boardService = boardService;
     }
 
     private string GetCurrentOwnerId()
@@ -39,11 +29,8 @@ public class BoardController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var boards = await _boardRepo.GetAllAsync(
-            predicate: b => b.OwnerId == userId,
-            cancellationToken: cancellationToken);
-
-        return Ok(boards.AdaptTraced<List<BoardDto>>(_mapper));
+        var boards = await _boardService.GetAllByOwnerAsync(userId, cancellationToken);
+        return Ok(boards);
     }
 
     [HttpGet("location/{locationId:int}")]
@@ -52,17 +39,13 @@ public class BoardController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasLocationAccess = await _authService.HasLocationAccessAsync(locationId, userId);
-        if (!hasLocationAccess)
+        var boards = await _boardService.GetByLocationAsync(locationId, userId, cancellationToken);
+        if (boards is null)
         {
             return NotFound(new { message = "Austragungsort nicht gefunden oder Zugriff verweigert." });
         }
 
-        var boards = await _boardRepo.GetAllAsync(
-            predicate: b => b.LocationId == locationId && b.OwnerId == userId,
-            cancellationToken: cancellationToken);
-
-        return Ok(boards.AdaptTraced<List<BoardDto>>(_mapper));
+        return Ok(boards);
     }
 
     [HttpGet("{id:int}")]
@@ -71,13 +54,13 @@ public class BoardController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var board = await _boardRepo.GetByKeyAsync(cancellationToken, id);
-        if (board is null || board.OwnerId != userId)
+        var board = await _boardService.GetByIdAsync(id, userId, cancellationToken);
+        if (board is null)
         {
             return NotFound(new { message = "Board nicht gefunden oder Zugriff verweigert." });
         }
 
-        return Ok(board.AdaptTraced<BoardDto>(_mapper));
+        return Ok(board);
     }
 
     [HttpPost]
@@ -86,20 +69,10 @@ public class BoardController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-
-        var hasLocationAccess = await _authService.HasLocationAccessAsync(dto.LocationId, userId);
-        if (!hasLocationAccess)
-        {
-            return BadRequest(new { message = "Der ausgewählte Austragungsort existiert nicht oder gehört nicht zu deinem Benutzerkonto." });
-        }
-
-        var entity = dto.AdaptTraced<Board>(_mapper);
-        entity.OwnerId = userId;
-
         try
         {
-            var created = await _boardRepo.AddAsync(entity, cancellationToken);
-            return CreatedAtAction(nameof(GetById), new { id = created.Id }, created.AdaptTraced<BoardDto>(_mapper));
+            var created = await _boardService.CreateAsync(dto, userId, cancellationToken);
+            return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
         }
         catch (Exception ex)
         {
@@ -114,26 +87,20 @@ public class BoardController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var existing = await _boardRepo.GetByKeyAsync(cancellationToken, id);
-        if (existing is null || existing.OwnerId != userId)
+        try
         {
-            return NotFound(new { message = "Board nicht gefunden oder Zugriff verweigert." });
+            var updated = await _boardService.UpdateAsync(id, dto, userId, cancellationToken);
+            if (updated is null)
+            {
+                return NotFound(new { message = "Board nicht gefunden oder Zugriff verweigert." });
+            }
+
+            return Ok(updated);
         }
-
-        var hasLocationAccess = await _authService.HasLocationAccessAsync(dto.LocationId, userId);
-        if (!hasLocationAccess)
+        catch (InvalidOperationException ex)
         {
-            return BadRequest(new { message = "Der ausgewählte Austragungsort existiert nicht oder gehört nicht zu deinem Benutzerkonto." });
+            return BadRequest(new { message = ex.Message });
         }
-
-        Board? updatedEntity = null;
-        await _boardRepo.UpdateAsync(entity =>
-        {
-            dto.AdaptTraced(entity, _mapper);
-            updatedEntity = entity;
-        }, cancellationToken, id);
-
-        return Ok(updatedEntity!.AdaptTraced<BoardDto>(_mapper));
     }
 
     [HttpDelete("{id:int}")]
@@ -142,13 +109,12 @@ public class BoardController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var existing = await _boardRepo.GetByKeyAsync(cancellationToken, id);
-        if (existing is null || existing.OwnerId != userId)
+        var deleted = await _boardService.DeleteAsync(id, userId, cancellationToken);
+        if (!deleted)
         {
             return NotFound(new { message = "Board nicht gefunden oder Zugriff verweigert." });
         }
 
-        await _boardRepo.DeleteAsync(cancellationToken, id);
         return NoContent();
     }
 }

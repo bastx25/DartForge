@@ -2,9 +2,9 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
 using DartForge.Contracts.Auth;
-using DartForge.EF.DAL;
 using DartForge.EF.Models;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -15,16 +15,16 @@ namespace DartForge.Api.Services
     public class AuthService : IAuthService
     {
         private readonly UserManager<ApplicationUser> _userManager;
-        private readonly DFDbContext _context;
+        private readonly IUnitOfWork _uow;
         private readonly IConfiguration _config;
 
         public AuthService(
             UserManager<ApplicationUser> userManager,
-            DFDbContext context,
+            IUnitOfWork uow,
             IConfiguration config)
         {
             _userManager = userManager;
-            _context = context;
+            _uow = uow;
             _config = config;
         }
 
@@ -53,8 +53,8 @@ namespace DartForge.Api.Services
             }
 
             var (accessToken, expiresAt) = GenerateJwtToken(user);
-            var refreshToken = GenerateAndSaveRefreshToken(user, ipAddress);
-            await _context.SaveChangesAsync();
+            var refreshToken = await GenerateAndSaveRefreshTokenAsync(user, ipAddress);
+            await _uow.SaveChangesAsync();
 
             return new AuthResponseDto
             {
@@ -80,8 +80,8 @@ namespace DartForge.Api.Services
             }
 
             var (accessToken, expiresAt) = GenerateJwtToken(user);
-            var refreshToken = GenerateAndSaveRefreshToken(user, ipAddress);
-            await _context.SaveChangesAsync();
+            var refreshToken = await GenerateAndSaveRefreshTokenAsync(user, ipAddress);
+            await _uow.SaveChangesAsync();
 
             return new AuthResponseDto
             {
@@ -99,9 +99,12 @@ namespace DartForge.Api.Services
                 throw new UnauthorizedAccessException("Refresh Token ist erforderlich.");
             }
 
-            var refreshToken = await _context.RefreshTokens
-                .Include(r => r.Owner)
-                .FirstOrDefaultAsync(r => r.Token == token);
+            var refreshTokenRepo = _uow.Repository<RefreshToken>();
+            var refreshTokens = await refreshTokenRepo.GetAllAsync(
+                include: q => q.Include(r => r.Owner),
+                predicate: r => r.Token == token,
+                asNoTracking: false);
+            var refreshToken = refreshTokens.FirstOrDefault();
 
             if (refreshToken == null)
             {
@@ -111,16 +114,16 @@ namespace DartForge.Api.Services
             if (refreshToken.IsRevoked)
             {
                 // Replay attack detection: revoke all tokens for this user
-                var activeTokens = await _context.RefreshTokens
-                    .Where(r => r.OwnerId == refreshToken.OwnerId && r.RevokedAt == null)
-                    .ToListAsync();
+                var activeTokens = await refreshTokenRepo.GetAllAsync(
+                    predicate: r => r.OwnerId == refreshToken.OwnerId && r.RevokedAt == null,
+                    asNoTracking: false);
 
                 foreach (var t in activeTokens)
                 {
                     t.RevokedAt = DateTimeOffset.UtcNow;
                     t.RevokedByIp = ipAddress;
                 }
-                await _context.SaveChangesAsync();
+                await _uow.SaveChangesAsync();
 
                 throw new UnauthorizedAccessException("Ungültiger oder bereits widerrufener Refresh Token.");
             }
@@ -133,13 +136,13 @@ namespace DartForge.Api.Services
             var user = refreshToken.Owner;
 
             // Rotate refresh token
-            var newRefreshToken = GenerateAndSaveRefreshToken(user, ipAddress);
+            var newRefreshToken = await GenerateAndSaveRefreshTokenAsync(user, ipAddress);
             refreshToken.RevokedAt = DateTimeOffset.UtcNow;
             refreshToken.RevokedByIp = ipAddress;
             refreshToken.ReplacedByToken = newRefreshToken.Token;
 
             var (accessToken, expiresAt) = GenerateJwtToken(user);
-            await _context.SaveChangesAsync();
+            await _uow.SaveChangesAsync();
 
             return new AuthResponseDto
             {
@@ -154,12 +157,15 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(token)) return;
 
-            var refreshToken = await _context.RefreshTokens.FirstOrDefaultAsync(r => r.Token == token);
+            var refreshTokens = await _uow.Repository<RefreshToken>().GetAllAsync(
+                predicate: r => r.Token == token,
+                asNoTracking: false);
+            var refreshToken = refreshTokens.FirstOrDefault();
             if (refreshToken != null && refreshToken.IsActive)
             {
                 refreshToken.RevokedAt = DateTimeOffset.UtcNow;
                 refreshToken.RevokedByIp = ipAddress;
-                await _context.SaveChangesAsync();
+                await _uow.SaveChangesAsync();
             }
         }
 
@@ -215,7 +221,7 @@ namespace DartForge.Api.Services
             return (tokenHandler.WriteToken(token), expiresAt);
         }
 
-        private RefreshToken GenerateAndSaveRefreshToken(ApplicationUser user, string? ipAddress)
+        private async Task<RefreshToken> GenerateAndSaveRefreshTokenAsync(ApplicationUser user, string? ipAddress)
         {
             var randomBytes = new byte[64];
             using var rng = RandomNumberGenerator.Create();
@@ -231,7 +237,7 @@ namespace DartForge.Api.Services
                 CreatedByIp = ipAddress
             };
 
-            _context.RefreshTokens.Add(refreshToken);
+            await _uow.Repository<RefreshToken>().AddAsync(refreshToken);
             return refreshToken;
         }
 

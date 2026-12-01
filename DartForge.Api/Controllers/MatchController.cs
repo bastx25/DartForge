@@ -1,13 +1,8 @@
-using DartForge.Api.Infrastructure;
+using System.Security.Claims;
 using DartForge.Api.Interfaces;
 using DartForge.Contracts.Matches;
-using DartForge.EF.Models;
-using DartForge.Shared.Enums;
-using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using System.Security.Claims;
 
 namespace DartForge.Api.Controllers;
 
@@ -16,21 +11,11 @@ namespace DartForge.Api.Controllers;
 [ApiController]
 public class MatchController : ControllerBase
 {
-    private readonly IRepository<Match> _matchRepo;
-    private readonly IMatchMakerService _matchMakerService;
-    private readonly ITournamentAuthorizationService _authService;
-    private readonly IMapper _mapper;
+    private readonly IMatchService _matchService;
 
-    public MatchController(
-        IRepository<Match> matchRepo,
-        IMatchMakerService matchMakerService,
-        ITournamentAuthorizationService authService,
-        IMapper mapper)
+    public MatchController(IMatchService matchService)
     {
-        _matchRepo = matchRepo;
-        _matchMakerService = matchMakerService;
-        _authService = authService;
-        _mapper = mapper;
+        _matchService = matchService;
     }
 
     private string GetCurrentOwnerId()
@@ -45,23 +30,13 @@ public class MatchController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasBracketAccessAsync(bracketId, userId);
-        if (!hasAccess)
+        var matches = await _matchService.GetByBracketIdAsync(bracketId, userId, cancellationToken);
+        if (matches is null)
         {
             return NotFound(new { message = "Runde nicht gefunden oder Zugriff verweigert." });
         }
 
-        var matches = await _matchRepo.GetAllAsync(
-            include: q => q
-                .Include(m => m.Board)
-                .Include(m => m.Participants)
-                    .ThenInclude(p => p.TournamentPlayer)
-                        .ThenInclude(tp => tp.Player),
-            predicate: m => m.BracketId == bracketId,
-            splitQuery: true,
-            cancellationToken: cancellationToken);
-
-        return Ok(matches.AdaptTraced<List<MatchDto>>(_mapper));
+        return Ok(matches);
     }
 
     [HttpGet("{id:int}")]
@@ -70,29 +45,13 @@ public class MatchController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasMatchAccessAsync(id, userId);
-        if (!hasAccess)
+        var match = await _matchService.GetByIdAsync(id, userId, cancellationToken);
+        if (match is null)
         {
             return NotFound(new { message = "Match nicht gefunden oder Zugriff verweigert." });
         }
 
-        var match = await _matchRepo.GetByKeyAsync(
-            include: q => q
-                .Include(m => m.Board)
-                .Include(m => m.Participants)
-                    .ThenInclude(p => p.TournamentPlayer)
-                        .ThenInclude(tp => tp.Player),
-            asNoTracking: true,
-            splitQuery: true,
-            cancellationToken: cancellationToken,
-            id);
-
-        if (match is null)
-        {
-            return NotFound();
-        }
-
-        return Ok(match.AdaptTraced<MatchDto>(_mapper));
+        return Ok(match);
     }
 
     [HttpPost]
@@ -101,22 +60,18 @@ public class MatchController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        if (dto.BoardId.HasValue)
+        try
         {
-            var hasBoardAccess = await _authService.HasBoardAccessAsync(dto.BoardId.Value, userId);
-            if (!hasBoardAccess)
-            {
-                return BadRequest(new { message = "Das ausgewählte Board existiert nicht oder gehört nicht zu deinem Benutzerkonto." });
-            }
+            var createdMatch = await _matchService.CreateAsync(dto, userId, cancellationToken);
+            return CreatedAtAction(
+                nameof(GetById),
+                new { id = createdMatch.Id },
+                createdMatch);
         }
-
-        var entity = dto.AdaptTraced<Match>(_mapper);
-        var createdMatch = await _matchRepo.AddAsync(entity, cancellationToken);
-
-        return CreatedAtAction(
-            nameof(GetById),
-            new { id = createdMatch.Id },
-            createdMatch.AdaptTraced<MatchDto>(_mapper));
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     [HttpPut("{id:int}")]
@@ -126,39 +81,20 @@ public class MatchController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasMatchAccessAsync(id, userId);
-        if (!hasAccess)
+        try
         {
-            return NotFound(new { message = "Match nicht gefunden oder Zugriff verweigert." });
-        }
-
-        if (dto.BoardId.HasValue)
-        {
-            var hasBoardAccess = await _authService.HasBoardAccessAsync(dto.BoardId.Value, userId);
-            if (!hasBoardAccess)
+            var updated = await _matchService.UpdateAsync(id, dto, userId, cancellationToken);
+            if (!updated)
             {
-                return BadRequest(new { message = "Das ausgewählte Board existiert nicht oder gehört nicht zu deinem Benutzerkonto." });
+                return NotFound(new { message = "Match nicht gefunden oder Zugriff verweigert." });
             }
+
+            return NoContent();
         }
-
-        MatchStatus? updatedStatus = null;
-        var updated = await _matchRepo.UpdateAsync(entity =>
+        catch (InvalidOperationException ex)
         {
-            dto.AdaptTraced(entity, _mapper);
-            updatedStatus = entity.Status;
-        }, cancellationToken, id);
-
-        if (!updated)
-        {
-            return NotFound();
+            return BadRequest(new { message = ex.Message });
         }
-
-        if (updatedStatus == MatchStatus.Completed)
-        {
-            await _matchMakerService.AdvanceKnockoutAsync(id);
-        }
-
-        return NoContent();
     }
 
     [HttpDelete("{id:int}")]
@@ -167,16 +103,10 @@ public class MatchController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasMatchAccessAsync(id, userId);
-        if (!hasAccess)
+        var deleted = await _matchService.DeleteAsync(id, userId, cancellationToken);
+        if (!deleted)
         {
             return NotFound(new { message = "Match nicht gefunden oder Zugriff verweigert." });
-        }
-
-        var success = await _matchRepo.DeleteAsync(cancellationToken, id);
-        if (!success)
-        {
-            return NotFound();
         }
 
         return NoContent();

@@ -1,13 +1,9 @@
-using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
 using DartForge.Contracts.Matches;
 using DartForge.Contracts.Public;
 using DartForge.Contracts.Tournaments;
-using DartForge.EF.Models;
-using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace DartForge.Api.Controllers;
 
@@ -17,17 +13,10 @@ namespace DartForge.Api.Controllers;
 public class PublicTournamentController : ControllerBase
 {
     private readonly IPublicTournamentService _publicTournamentService;
-    private readonly IRepository<Match> _matchRepo;
-    private readonly IMapper _mapper;
 
-    public PublicTournamentController(
-        IPublicTournamentService publicTournamentService,
-        IRepository<Match> matchRepo,
-        IMapper mapper)
+    public PublicTournamentController(IPublicTournamentService publicTournamentService)
     {
         _publicTournamentService = publicTournamentService;
-        _matchRepo = matchRepo;
-        _mapper = mapper;
     }
 
     [HttpGet("{code}")]
@@ -67,23 +56,13 @@ public class PublicTournamentController : ControllerBase
         [FromRoute] int groupId,
         CancellationToken cancellationToken = default)
     {
-        var tournament = await _publicTournamentService.GetTournamentByCodeAsync(code);
-        if (tournament is null || !tournament.Groups.Any(g => g.Id == groupId))
+        var matches = await _publicTournamentService.GetGroupMatchesAsync(code, groupId, cancellationToken);
+        if (matches is null)
         {
             return NotFound(new { message = "Gruppe oder Turnier nicht gefunden." });
         }
 
-        var matches = await _matchRepo.GetAllAsync(
-            include: q => q
-                .Include(m => m.Board)
-                .Include(m => m.Participants)
-                    .ThenInclude(p => p.TournamentPlayer)
-                        .ThenInclude(tp => tp.Player),
-            predicate: m => m.GroupId == groupId,
-            splitQuery: true,
-            cancellationToken: cancellationToken);
-
-        return Ok(matches.AdaptTraced<List<MatchDto>>(_mapper));
+        return Ok(matches);
     }
 
     [HttpGet("{code}/brackets/{bracketId:int}/matches")]
@@ -92,22 +71,12 @@ public class PublicTournamentController : ControllerBase
         [FromRoute] int bracketId,
         CancellationToken cancellationToken = default)
     {
-        var tournament = await _publicTournamentService.GetTournamentByCodeAsync(code);
-        if (tournament is null || !tournament.Brackets.Any(b => b.Id == bracketId))
+        var matches = await _publicTournamentService.GetBracketMatchesAsync(code, bracketId, cancellationToken);
+        if (matches is null)
         {
             return NotFound(new { message = "Bracket oder Turnier nicht gefunden." });
         }
 
-        var matches = await _matchRepo.GetAllAsync(
-            include: q => q
-                .Include(m => m.Board)
-                .Include(m => m.Participants)
-                    .ThenInclude(p => p.TournamentPlayer)
-                        .ThenInclude(tp => tp.Player),
-            predicate: m => m.BracketId == bracketId,
-            splitQuery: true,
-            cancellationToken: cancellationToken);
-
-        return Ok(matches.AdaptTraced<List<MatchDto>>(_mapper));
+        return Ok(matches);
     }
 }

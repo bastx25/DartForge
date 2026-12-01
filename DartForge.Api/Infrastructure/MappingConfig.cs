@@ -66,11 +66,34 @@ public sealed class MappingConfig : IRegister
             .Map(dest => dest.Config,
                 src => src.Configurations.OrderByDescending(c => c.VersionNr).FirstOrDefault());
 
+        config.NewConfig<Tournament, TournamentDetailDto>()
+            .Map(dest => dest.LocationId, src => src.Locationid)
+            .Map(dest => dest.LocationName, src => src.Location != null ? src.Location.Name : null)
+            .Map(dest => dest.PlayerCount, src => src.TournamentPlayers.Count)
+            .Map(dest => dest.Config,
+                src => src.Configurations.OrderByDescending(c => c.VersionNr).FirstOrDefault())
+            .Map(dest => dest.Configurations,
+                src => src.Configurations.OrderByDescending(c => c.VersionNr).ToList())
+            .Map(dest => dest.Groups,
+                src => src.Groups.OrderBy(g => g.Sequence).ToList())
+            .Map(dest => dest.Brackets,
+                src => src.Brackets.OrderByDescending(b => b.Sequence).ToList());
+
         config.NewConfig<CreateTournamentDto, Tournament>()
-            .Map(dest => dest.Locationid, src => src.LocationId);
+            .Map(dest => dest.Locationid, src => src.LocationId)
+            .Ignore(dest => dest.Configurations);
 
         config.NewConfig<UpdateTournamentDto, Tournament>()
-            .Map(dest => dest.Locationid, src => src.LocationId);
+            .Map(dest => dest.Locationid, src => src.LocationId)
+            .Ignore(dest => dest.Id)
+            .Ignore(dest => dest.OwnerId)
+            .Ignore(dest => dest.Code)
+            .Ignore(dest => dest.Owner)
+            .Ignore(dest => dest.Location)
+            .Ignore(dest => dest.TournamentPlayers)
+            .Ignore(dest => dest.Groups)
+            .Ignore(dest => dest.Brackets)
+            .Ignore(dest => dest.Configurations);
 
         config.NewConfig<Tournament, PublicTournamentDto>()
             .Map(dest => dest.Config,

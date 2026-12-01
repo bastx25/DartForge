@@ -14,7 +14,8 @@ namespace DartForge.Api.Infrastructure
             bool descending = false,
             int? take = null,
             bool splitQuery = false,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken = default,
+            bool asNoTracking = true);
 
         /// <summary>
         /// Gets an entity by its primary key (or composite primary key).
@@ -40,6 +41,26 @@ namespace DartForge.Api.Infrastructure
         /// Adds a new entity.
         /// </summary>
         Task<T> AddAsync(T entity, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Adds multiple entities.
+        /// </summary>
+        Task AddRangeAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Checks whether any entity matches the predicate.
+        /// </summary>
+        Task<bool> AnyAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Counts entities matching an optional predicate.
+        /// </summary>
+        Task<int> CountAsync(Expression<Func<T, bool>>? predicate = null, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Removes multiple entities from the context.
+        /// </summary>
+        void RemoveRange(IEnumerable<T> entities);
 
         /// <summary>
         /// Loads the tracked entity by key, applies <paramref name="applyChanges"/>, and saves only modified columns.

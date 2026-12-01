@@ -24,12 +24,12 @@ namespace DartForge.Api.Infrastructure
         private readonly IDbContextFactory<DFDbContext>? _contextFactory;
         private readonly DFDbContext? _sharedContext;
 
-        public Repository(IDbContextFactory<DFDbContext> contextFactory)
+        internal Repository(IDbContextFactory<DFDbContext> contextFactory)
         {
             _contextFactory = contextFactory ?? throw new ArgumentNullException(nameof(contextFactory));
         }
 
-        internal Repository(DFDbContext sharedContext)
+        public Repository(DFDbContext sharedContext)
         {
             _sharedContext = sharedContext ?? throw new ArgumentNullException(nameof(sharedContext));
         }
@@ -61,6 +61,65 @@ namespace DartForge.Api.Infrastructure
 
                 return entity;
             });
+        }
+
+        /// <inheritdoc/>
+        public Task AddRangeAsync(IEnumerable<T> entities, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(entities);
+
+            return TraceAsync<object?>(nameof(AddRangeAsync), null, async _ =>
+            {
+                await using var lease = await AcquireContextAsync(cancellationToken);
+                await lease.Context.Set<T>().AddRangeAsync(entities, cancellationToken);
+
+                if (lease.OwnsContext)
+                {
+                    await lease.Context.SaveChangesAsync(cancellationToken);
+                }
+
+                return null;
+            });
+        }
+
+        /// <inheritdoc/>
+        public Task<bool> AnyAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(predicate);
+
+            return TraceAsync(nameof(AnyAsync), null, async _ =>
+            {
+                await using var lease = await AcquireContextAsync(cancellationToken);
+                return await lease.Context.Set<T>().AsNoTracking().AnyAsync(predicate, cancellationToken);
+            });
+        }
+
+        /// <inheritdoc/>
+        public Task<int> CountAsync(Expression<Func<T, bool>>? predicate = null, CancellationToken cancellationToken = default)
+        {
+            return TraceAsync(nameof(CountAsync), null, async _ =>
+            {
+                await using var lease = await AcquireContextAsync(cancellationToken);
+                IQueryable<T> query = lease.Context.Set<T>().AsNoTracking();
+                if (predicate is not null)
+                {
+                    query = query.Where(predicate);
+                }
+
+                return await query.CountAsync(cancellationToken);
+            });
+        }
+
+        /// <inheritdoc/>
+        public void RemoveRange(IEnumerable<T> entities)
+        {
+            ArgumentNullException.ThrowIfNull(entities);
+            if (_sharedContext is null)
+            {
+                throw new InvalidOperationException("RemoveRange requires a shared DbContext (UnitOfWork or scoped Repository).");
+            }
+
+            _sharedContext.Set<T>().RemoveRange(entities);
         }
 
         /// <inheritdoc/>
@@ -158,11 +217,16 @@ namespace DartForge.Api.Infrastructure
             bool descending = false,
             int? take = null,
             bool splitQuery = false,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            bool asNoTracking = true) =>
             TraceAsync<IReadOnlyList<T>>(nameof(GetAllAsync), null, async activity =>
             {
                 await using var lease = await AcquireContextAsync(cancellationToken);
-                IQueryable<T> query = lease.Context.Set<T>().AsNoTracking();
+                IQueryable<T> query = lease.Context.Set<T>();
+                if (asNoTracking)
+                {
+                    query = query.AsNoTracking();
+                }
 
                 if (include is not null)
                 {

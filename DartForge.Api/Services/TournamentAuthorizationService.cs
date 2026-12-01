@@ -1,33 +1,37 @@
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
-using Microsoft.EntityFrameworkCore;
 using DartForge.EF.Models;
-using DartForge.EF.DAL;
+using Microsoft.EntityFrameworkCore;
 
 namespace DartForge.Api.Services
 {
     public class TournamentAuthorizationService : ITournamentAuthorizationService
     {
-        private readonly DFDbContext _context;
+        private readonly IUnitOfWork _uow;
 
-        public TournamentAuthorizationService(DFDbContext context)
+        public TournamentAuthorizationService(IUnitOfWork uow)
         {
-            _context = context;
+            _uow = uow;
         }
 
         public async Task<Tournament?> GetAuthorizedTournamentAsync(int tournamentId, string ownerId)
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return null;
 
-            return await _context.Tournaments
-                .Include(t => t.Configurations)
-                .FirstOrDefaultAsync(t => t.Id == tournamentId && t.OwnerId == ownerId);
+            var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
+                include: q => q.Include(t => t.Configurations),
+                predicate: t => t.Id == tournamentId && t.OwnerId == ownerId,
+                take: 1,
+                asNoTracking: false);
+
+            return tournaments.FirstOrDefault();
         }
 
         public async Task<bool> HasTournamentAccessAsync(int tournamentId, string ownerId)
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
-            return await _context.Tournaments
+            return await _uow.Repository<Tournament>()
                 .AnyAsync(t => t.Id == tournamentId && t.OwnerId == ownerId);
         }
 
@@ -35,7 +39,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
-            return await _context.Groups
+            return await _uow.Repository<Group>()
                 .AnyAsync(g => g.Id == groupId && g.Tournament.OwnerId == ownerId);
         }
 
@@ -43,7 +47,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
-            return await _context.Brackets
+            return await _uow.Repository<Bracket>()
                 .AnyAsync(b => b.Id == bracketId && b.Tournament.OwnerId == ownerId);
         }
 
@@ -51,7 +55,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
-            return await _context.Matches
+            return await _uow.Repository<Match>()
                 .AnyAsync(m => m.Id == matchId && (
                     (m.Group != null && m.Group.Tournament.OwnerId == ownerId) ||
                     (m.Bracket != null && m.Bracket.Tournament.OwnerId == ownerId)));
@@ -61,7 +65,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
-            return await _context.TournamentPlayers
+            return await _uow.Repository<TournamentPlayer>()
                 .AnyAsync(tp => tp.Id == tournamentPlayerId && tp.Tournament.OwnerId == ownerId);
         }
 
@@ -69,7 +73,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
-            return await _context.Players
+            return await _uow.Repository<Player>()
                 .AnyAsync(p => p.Id == playerId && p.OwnerId == ownerId);
         }
 
@@ -80,7 +84,7 @@ namespace DartForge.Api.Services
             var idList = playerIds?.Distinct().ToList() ?? new List<int>();
             if (idList.Count == 0) return true;
 
-            var matchingCount = await _context.Players
+            var matchingCount = await _uow.Repository<Player>()
                 .CountAsync(p => idList.Contains(p.Id) && p.OwnerId == ownerId);
 
             return matchingCount == idList.Count;
@@ -90,7 +94,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
-            return await _context.Locations
+            return await _uow.Repository<Location>()
                 .AnyAsync(l => l.Id == locationId && l.OwnerId == ownerId);
         }
 
@@ -98,7 +102,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
-            return await _context.Boards
+            return await _uow.Repository<Board>()
                 .AnyAsync(b => b.Id == boardId && b.OwnerId == ownerId);
         }
 
@@ -106,7 +110,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return 0;
 
-            return await _context.Boards
+            return await _uow.Repository<Board>()
                 .CountAsync(b => b.IsActive && b.OwnerId == ownerId);
         }
 
@@ -114,7 +118,7 @@ namespace DartForge.Api.Services
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return 0;
 
-            return await _context.Locations
+            return await _uow.Repository<Location>()
                 .CountAsync(l => l.OwnerId == ownerId);
         }
     }
