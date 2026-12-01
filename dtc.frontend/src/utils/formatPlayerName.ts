@@ -13,12 +13,11 @@ export interface PlayerNameSource {
  * - "Max"
  * - Never returns "Max null" or "Max undefined"
  */
-export function formatPlayerDisplayName(player?: PlayerNameSource | null, fallback = "TBD"): string {
+export function formatPlayerDisplayName(
+  player?: PlayerNameSource | null,
+  fallback = "TBD",
+): string {
   if (!player) return fallback;
-
-  if (player.displayName && player.displayName.trim().length > 0) {
-    return player.displayName.trim();
-  }
 
   const parts: string[] = [];
 

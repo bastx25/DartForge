@@ -5,7 +5,6 @@ export const playerDtoSchema = z.object({
   firstName: z.string(),
   lastName: z.string().nullable().optional(),
   nickname: z.string().nullable().optional(),
-  displayName: z.string().optional(),
 });
 
 export type PlayerDto = z.infer<typeof playerDtoSchema>;

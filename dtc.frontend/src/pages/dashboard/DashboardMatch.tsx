@@ -20,9 +20,9 @@ export function DashboardMatch({ match }: DashboardMatchProps) {
   const playerName = (matchParticipantIndex: number): string => {
     const participant = match.participants?.[matchParticipantIndex];
 
-    if (participant?.playerName && participant.playerName.trim().length > 0) {
-      return participant.playerName;
-    }
+    // if (participant?.playerName && participant.playerName.trim().length > 0) {
+    //   return participant.playerName;
+    // }
 
     const player = participant?.tournamentPlayer?.player;
     if (player) {
