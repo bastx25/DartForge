@@ -1,58 +1,47 @@
 import {
-  createContext,
-  useContext,
   useEffect,
   useState,
   useCallback,
   useRef,
   type ReactNode,
 } from "react";
-import axios, { type InternalAxiosRequestConfig } from "axios";
+import { type InternalAxiosRequestConfig } from "axios";
 import type { UserDto } from "../dtos/auth/UserDto";
 import * as authService from "../services/authService";
+import { apiClient } from "../services/apiClient";
+import { AuthContext } from "./useAuth";
 
-interface AuthContextType {
-  user: UserDto | null;
-  token: string | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (
-    email: string,
-    password: string,
-    firstName?: string,
-    lastName?: string,
-  ) => Promise<void>;
-  logout: () => Promise<void>;
-  refreshToken: () => Promise<string | null>;
-}
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+type RetryableRequestConfig = InternalAxiosRequestConfig & {
+  _retry?: boolean;
+};
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserDto | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Keep a ref of token for axios interceptors
   const tokenRef = useRef<string | null>(null);
-  tokenRef.current = token;
-
   const isRefreshingRef = useRef(false);
   const refreshSubscribersRef = useRef<((newToken: string | null) => void)[]>([]);
 
-  const onRefreshed = (newToken: string | null) => {
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+
+  const onRefreshed = useCallback((newToken: string | null) => {
     refreshSubscribersRef.current.forEach((cb) => cb(newToken));
     refreshSubscribersRef.current = [];
-  };
+  }, []);
 
   const refreshToken = useCallback(async (): Promise<string | null> => {
     try {
       const res = await authService.refresh();
+      tokenRef.current = res.accessToken;
       setToken(res.accessToken);
       setUser(res.user);
       return res.accessToken;
     } catch {
+      tokenRef.current = null;
       setToken(null);
       setUser(null);
       return null;
@@ -61,6 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const res = await authService.login({ email, password });
+    tokenRef.current = res.accessToken;
     setToken(res.accessToken);
     setUser(res.user);
   }, []);
@@ -78,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         firstName,
         lastName,
       });
+      tokenRef.current = res.accessToken;
       setToken(res.accessToken);
       setUser(res.user);
     },
@@ -88,25 +79,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await authService.logout();
     } finally {
+      tokenRef.current = null;
       setToken(null);
       setUser(null);
     }
   }, []);
 
-  // Global Axios Interceptor for Authorization and Silent Refresh
   useEffect(() => {
-    // Enable cookies on all axios requests
-    axios.defaults.withCredentials = true;
-
-    const requestInterceptor = axios.interceptors.request.use(
+    const requestInterceptor = apiClient.interceptors.request.use(
       (config: InternalAxiosRequestConfig) => {
         const currentToken = tokenRef.current;
-        // Don't override if already set or for public/board-access
+        const url = config.url ?? "";
         if (
           currentToken &&
-          config.url &&
-          !config.url.startsWith("/api/public/") &&
-          !config.url.startsWith("/api/board-access/") &&
+          !url.includes("/api/public/") &&
+          !url.includes("/api/board-access/") &&
           !config.headers.Authorization
         ) {
           config.headers.Authorization = `Bearer ${currentToken}`;
@@ -116,17 +103,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (error) => Promise.reject(error),
     );
 
-    const responseInterceptor = axios.interceptors.response.use(
+    const responseInterceptor = apiClient.interceptors.response.use(
       (response) => response,
       async (error) => {
-        const originalRequest = error.config;
+        const originalRequest = error.config as RetryableRequestConfig | undefined;
+        const url = originalRequest?.url ?? "";
 
-        // Skip refresh for auth endpoints or if already retried
         if (
           !originalRequest ||
-          originalRequest.url?.includes("/api/auth/") ||
-          originalRequest.url?.includes("/api/public/") ||
-          originalRequest.url?.includes("/api/board-access/") ||
+          url.includes("/api/auth/") ||
+          url.includes("/api/public/") ||
+          url.includes("/api/board-access/") ||
           originalRequest._retry
         ) {
           return Promise.reject(error);
@@ -138,7 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               refreshSubscribersRef.current.push((newToken) => {
                 if (newToken) {
                   originalRequest.headers.Authorization = `Bearer ${newToken}`;
-                  resolve(axios(originalRequest));
+                  resolve(apiClient(originalRequest));
                 } else {
                   reject(error);
                 }
@@ -156,7 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
             if (newToken) {
               originalRequest.headers.Authorization = `Bearer ${newToken}`;
-              return axios(originalRequest);
+              return apiClient(originalRequest);
             }
           } catch (refreshErr) {
             isRefreshingRef.current = false;
@@ -170,12 +157,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
 
     return () => {
-      axios.interceptors.request.eject(requestInterceptor);
-      axios.interceptors.response.eject(responseInterceptor);
+      apiClient.interceptors.request.eject(requestInterceptor);
+      apiClient.interceptors.response.eject(responseInterceptor);
     };
-  }, [refreshToken]);
+  }, [refreshToken, onRefreshed]);
 
-  // Initial silent refresh on app mount to restore session via HttpOnly cookie
   useEffect(() => {
     let isMounted = true;
 
@@ -183,11 +169,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const res = await authService.refresh();
         if (isMounted) {
+          tokenRef.current = res.accessToken;
           setToken(res.accessToken);
           setUser(res.user);
         }
       } catch {
         if (isMounted) {
+          tokenRef.current = null;
           setToken(null);
           setUser(null);
         }
@@ -217,12 +205,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
-  return context;
 }

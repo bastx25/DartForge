@@ -1,32 +1,31 @@
-import axios from "axios";
 import type { PublicTournamentDto } from "../dtos/public/PublicTournamentDto";
 import type { TournamentDto } from "../dtos/tournament/TournamentDto";
 import type { MatchDto } from "../dtos/match/MatchDto";
-
-const publicClient = axios.create({
-  baseURL: "/api/public/tournaments",
-  headers: {
-    "Content-Type": "application/json",
-  },
-});
+import { publicApiClient } from "./apiClient";
 
 export async function getPublicTournamentByCode(
   code: string,
 ): Promise<PublicTournamentDto> {
   const normalized = code.trim().toUpperCase();
-  const response = await publicClient.get<PublicTournamentDto>(`/${normalized}`);
+  const response = await publicApiClient.get<PublicTournamentDto>(
+    `/api/public/tournaments/${normalized}`,
+  );
   return response.data;
 }
 
 export async function getPublicTournamentById(
   id: number,
 ): Promise<PublicTournamentDto> {
-  const response = await publicClient.get<PublicTournamentDto>(`/by-id/${id}`);
+  const response = await publicApiClient.get<PublicTournamentDto>(
+    `/api/public/tournaments/by-id/${id}`,
+  );
   return response.data;
 }
 
 export async function getActivePublicTournaments(): Promise<TournamentDto[]> {
-  const response = await publicClient.get<TournamentDto[]>("/active");
+  const response = await publicApiClient.get<TournamentDto[]>(
+    "/api/public/tournaments/active",
+  );
   return response.data;
 }
 
@@ -35,19 +34,19 @@ export async function getPublicGroupMatches(
   groupId: number,
 ): Promise<MatchDto[]> {
   const normalized = code.trim().toUpperCase();
-  const response = await publicClient.get<MatchDto[]>(
-    `/${normalized}/groups/${groupId}/matches`,
+  const response = await publicApiClient.get<MatchDto[]>(
+    `/api/public/tournaments/${normalized}/groups/${groupId}/matches`,
   );
   return response.data ?? [];
 }
 
-export async function getPublicBraketMatches(
+export async function getPublicBracketMatches(
   code: string,
-  braketId: number,
+  bracketId: number,
 ): Promise<MatchDto[]> {
   const normalized = code.trim().toUpperCase();
-  const response = await publicClient.get<MatchDto[]>(
-    `/${normalized}/brakets/${braketId}/matches`,
+  const response = await publicApiClient.get<MatchDto[]>(
+    `/api/public/tournaments/${normalized}/brackets/${bracketId}/matches`,
   );
   return response.data ?? [];
 }

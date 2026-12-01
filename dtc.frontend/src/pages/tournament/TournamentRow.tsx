@@ -24,16 +24,11 @@ function formatStartDate(startDate: string) {
 }
 
 export function TournamentRow({ tournament, onManage }: TournamentRowProps) {
-  const matchCount =
-    tournament.brakets?.reduce(
-      (count, braket) =>
-        count +
-        ((braket as unknown as { matches?: unknown[] }).matches?.length ?? 0),
-      0,
-    ) ?? 0;
-
-  const modeText =
-    tournament.mode !== undefined ? modeLabels[tournament.mode] ?? "—" : "—";
+  const mode = tournament.config?.mode;
+  const modeText = mode !== undefined ? (modeLabels[mode] ?? "—") : "—";
+  const configSummary = tournament.config
+    ? `${tournament.config.groupCount} Grp. · ${tournament.config.matchDurationMinutes}m`
+    : "—";
 
   return (
     <div className="grid gap-4 px-4 py-4 transition-colors hover:bg-gray-50 sm:px-6 lg:grid-cols-[minmax(220px,1.5fr)_170px_180px_130px_110px_80px] lg:items-center lg:gap-0">
@@ -49,11 +44,11 @@ export function TournamentRow({ tournament, onManage }: TournamentRowProps) {
               onClick={(e) => {
                 e.stopPropagation();
                 if (tournament.code) {
-                  navigator.clipboard.writeText(tournament.code);
+                  void navigator.clipboard.writeText(tournament.code);
                 }
               }}
               title="Turnier-Code kopieren"
-              className="inline-flex cursor-pointer items-center gap-1 rounded bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition"
+              className="inline-flex cursor-pointer items-center gap-1 rounded bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
             >
               {tournament.code}
               <span className="text-[10px] text-blue-500">📋</span>
@@ -75,18 +70,8 @@ export function TournamentRow({ tournament, onManage }: TournamentRowProps) {
 
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 lg:hidden">
           <span>{formatStartDate(tournament.startDate)}</span>
-          {tournament.mode !== undefined && <span>{modeText}</span>}
-          {tournament.brakets && (
-            <>
-              <span>
-                {tournament.brakets.length}{" "}
-                {tournament.brakets.length === 1 ? "Runde" : "Runden"}
-              </span>
-              <span>
-                {matchCount} {matchCount === 1 ? "Match" : "Matches"}
-              </span>
-            </>
-          )}
+          {mode !== undefined && <span>{modeText}</span>}
+          {tournament.config && <span>{configSummary}</span>}
         </div>
       </div>
 
@@ -104,9 +89,7 @@ export function TournamentRow({ tournament, onManage }: TournamentRowProps) {
         </span>
       </div>
 
-      <div className="hidden text-sm text-gray-600 lg:block">
-        {tournament.brakets ? `${tournament.brakets.length} / ${matchCount}` : "—"}
-      </div>
+      <div className="hidden text-sm text-gray-600 lg:block">{configSummary}</div>
 
       <div className="flex justify-end">
         <button

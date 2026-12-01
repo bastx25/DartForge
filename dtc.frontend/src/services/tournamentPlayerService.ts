@@ -1,48 +1,45 @@
-import axios from "axios";
-import type { UpdateTournamentPlayerDto } from "../dtos/tournamentPlayer/UpdateTournamentPlayerDto";
+import type { CreateTournamentPlayerDto } from "../dtos/tournamentPlayer/CreateTournamentPlayerDto";
 import type { TournamentPlayerDto } from "../dtos/tournamentPlayer/TournamentPlayerDto";
+import type { UpdateTournamentPlayerDto } from "../dtos/tournamentPlayer/UpdateTournamentPlayerDto";
+import { apiClient } from "./apiClient";
+
+export async function addTournamentPlayer(
+  data: CreateTournamentPlayerDto,
+): Promise<TournamentPlayerDto> {
+  const response = await apiClient.post<TournamentPlayerDto>(
+    "/api/tournamentplayers",
+    data,
+  );
+  return response.data;
+}
 
 export async function updateTPlayer(
   id: number,
   data: UpdateTournamentPlayerDto,
-) {
-  const response = await axios.put<UpdateTournamentPlayerDto>(
+): Promise<TournamentPlayerDto> {
+  const response = await apiClient.put<TournamentPlayerDto>(
     `/api/tournamentplayers/${id}`,
     data,
-    {
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
   );
-
   return response.data;
 }
 
-// export async function updateTPlayers(tplayers: TournamentPlayerDto[]) {
-//   await Promise.all(
-//     tplayers.map((tplayer) => {
-//       const data: UpdateTournamentPlayerDto = {
-//         tournamentId: tplayer.tournamentId,
-//         playerId: tplayer.playerId,
-//         isQualified: tplayer.isQualified,
-//       };
+export async function updateTPlayers(
+  tplayers: TournamentPlayerDto[],
+): Promise<TournamentPlayerDto[]> {
+  const payload = tplayers.map((tp) => ({
+    id: tp.id,
+    groupId: tp.groupId,
+    isQualifiedForKnockout: tp.isQualifiedForKnockout,
+  }));
 
-//       return updateTPlayer(tplayer.id, data);
-//     }),
-//   );
-// }
-
-export async function updateTPlayers(tplayers: TournamentPlayerDto[]) {
-  const response = await axios.put<TournamentPlayerDto>(
+  const response = await apiClient.put<TournamentPlayerDto[]>(
     `/api/tournamentplayers`,
-    tplayers,
-    {
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
+    payload,
   );
-
   return response.data;
+}
+
+export async function removeTournamentPlayer(id: number): Promise<void> {
+  await apiClient.delete(`/api/tournamentplayers/${id}`);
 }

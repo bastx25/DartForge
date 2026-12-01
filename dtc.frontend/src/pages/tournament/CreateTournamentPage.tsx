@@ -1,13 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import Header from "../../components/Header";
 import {
   createTournamentDtoSchema,
   type CreateTournamentDto,
 } from "../../dtos/tournament/CreateTournamentDto";
+import type { LocationDto } from "../../dtos/location/LocationDto";
+import type { CreateLocationDto } from "../../dtos/location/CreateLocationDto";
+import { KnockoutDrawMode } from "../../enums/KnockoutDrawMode";
 import { TournamentMode } from "../../enums/TournamentMode";
 import { TournamentStatus } from "../../enums/TournamentStatus";
+import { useCreateLocation } from "../../hooks/useCreateLocation";
 import { useCreateTournament } from "../../hooks/useCreateTournament";
+import { getLocations } from "../../services/locationService";
+import { CreateLocationModal } from "../location/CreateLocationModal";
+
 const modeOptions = [
   {
     value: TournamentMode.GroupStage,
@@ -32,20 +39,63 @@ const statusOptions = [
 export function CreateTournamentPage() {
   const navigate = useNavigate();
   const { adding, error, handleAdd } = useCreateTournament();
+  const {
+    adding: addingLocation,
+    error: locationError,
+    handleAdd: handleAddLocation,
+  } = useCreateLocation();
+
+  const [locations, setLocations] = useState<LocationDto[]>([]);
+  const [locationsLoading, setLocationsLoading] = useState(true);
+  const [showCreateLocationModal, setShowCreateLocationModal] = useState(false);
 
   const [startDateInput, setStartDateInput] = useState("");
+  const [mode, setMode] = useState<TournamentMode>(TournamentMode.GroupStage);
 
   const [formData, setFormData] = useState<CreateTournamentDto>({
+    locationId: 0,
     name: "",
     startDate: "",
     description: null,
-    mode: TournamentMode.GroupStage,
     status: TournamentStatus.Draft,
   });
 
   const [errors, setErrors] = useState<
     Partial<Record<keyof CreateTournamentDto, string>>
   >({});
+
+  useEffect(() => {
+    let isCancelled = false;
+
+    async function loadLocations() {
+      try {
+        setLocationsLoading(true);
+        const data = await getLocations();
+        if (!isCancelled) {
+          setLocations(data);
+          if (data.length > 0) {
+            setFormData((current) =>
+              current.locationId === 0
+                ? { ...current, locationId: data[0].id }
+                : current,
+            );
+          }
+        }
+      } catch (err) {
+        console.error("Fehler beim Laden der Austragungsorte:", err);
+      } finally {
+        if (!isCancelled) {
+          setLocationsLoading(false);
+        }
+      }
+    }
+
+    void loadLocations();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, []);
 
   const updateField = <K extends keyof CreateTournamentDto>(
     field: K,
@@ -55,10 +105,32 @@ export function CreateTournamentPage() {
     setErrors((current) => ({ ...current, [field]: undefined }));
   };
 
+  const handleCreateLocationConfirm = async (newLocation: CreateLocationDto) => {
+    const created = await handleAddLocation(newLocation);
+    if (created) {
+      setLocations((current) => [...current, created]);
+      updateField("locationId", created.id);
+      setShowCreateLocationModal(false);
+    }
+  };
+
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const result = createTournamentDtoSchema.safeParse(formData);
+    const payload: CreateTournamentDto = {
+      ...formData,
+      config: {
+        mode,
+        matchDurationMinutes: 30,
+        breakBetweenMatchesMinutes: 5,
+        groupCount: 1,
+        playersPerGroup: null,
+        qualifiersPerGroup: 1,
+        knockoutDrawMode: KnockoutDrawMode.Random,
+      },
+    };
+
+    const result = createTournamentDtoSchema.safeParse(payload);
 
     if (!result.success) {
       const fieldErrors: Partial<Record<keyof CreateTournamentDto, string>> =
@@ -114,9 +186,9 @@ export function CreateTournamentPage() {
           </p>
         </div>
 
-        {error && (
+        {(error || locationError) && (
           <div className="mb-6 rounded-lg border border-red-500/20 bg-red-500/10 p-4">
-            <p className="text-sm text-red-600">{error}</p>
+            <p className="text-sm text-red-600">{error ?? locationError}</p>
           </div>
         )}
 
@@ -150,6 +222,70 @@ export function CreateTournamentPage() {
 
                 {errors.name && (
                   <p className="mt-1.5 text-sm text-red-600">{errors.name}</p>
+                )}
+              </div>
+
+              {/* Location */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="locationId"
+                    className="block text-sm font-medium text-gray-900"
+                  >
+                    Austragungsort (Location)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateLocationModal(true)}
+                    disabled={adding}
+                    className="text-xs font-semibold text-blue-600 hover:text-blue-700 disabled:opacity-50"
+                  >
+                    + Neuen Standort anlegen
+                  </button>
+                </div>
+
+                {locationsLoading ? (
+                  <p className="mt-2 text-sm text-gray-400">
+                    Standorte werden geladen...
+                  </p>
+                ) : locations.length === 0 ? (
+                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                    <p>
+                      Du hast noch keinen Austragungsort angelegt. Bitte lege
+                      zuerst einen Standort an, um ein Turnier zu erstellen.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateLocationModal(true)}
+                      className="mt-2 rounded-md bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
+                    >
+                      + Jetzt Austragungsort erstellen
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    id="locationId"
+                    value={formData.locationId}
+                    onChange={(event) =>
+                      updateField("locationId", Number(event.target.value))
+                    }
+                    disabled={adding}
+                    className={inputClass("locationId")}
+                  >
+                    <option value={0}>Austragungsort auswählen...</option>
+                    {locations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>
+                        {loc.name}
+                        {loc.address ? ` (${loc.address})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {errors.locationId && (
+                  <p className="mt-1.5 text-sm text-red-600">
+                    {errors.locationId}
+                  </p>
                 )}
               </div>
 
@@ -230,7 +366,7 @@ export function CreateTournamentPage() {
                     <label
                       key={option.value}
                       className={`flex cursor-pointer gap-3 rounded-lg border p-4 transition ${
-                        formData.mode === option.value
+                        mode === option.value
                           ? "border-blue-500 bg-blue-50/50 ring-1 ring-blue-500"
                           : "border-gray-200 bg-white hover:bg-gray-50"
                       } ${adding ? "cursor-not-allowed opacity-60" : ""}`}
@@ -239,8 +375,8 @@ export function CreateTournamentPage() {
                         type="radio"
                         name="mode"
                         value={option.value}
-                        checked={formData.mode === option.value}
-                        onChange={() => updateField("mode", option.value)}
+                        checked={mode === option.value}
+                        onChange={() => setMode(option.value)}
                         disabled={adding}
                         className="mt-0.5 h-4 w-4 border-gray-300 text-blue-600 focus:ring-2 focus:ring-blue-500"
                       />
@@ -255,10 +391,6 @@ export function CreateTournamentPage() {
                     </label>
                   ))}
                 </div>
-
-                {errors.mode && (
-                  <p className="mt-1.5 text-sm text-red-600">{errors.mode}</p>
-                )}
               </div>
 
               {/* Status */}
@@ -338,6 +470,14 @@ export function CreateTournamentPage() {
           </form>
         </div>
       </main>
+
+      {showCreateLocationModal && (
+        <CreateLocationModal
+          adding={addingLocation}
+          onCancel={() => setShowCreateLocationModal(false)}
+          onConfirm={(loc) => void handleCreateLocationConfirm(loc)}
+        />
+      )}
     </div>
   );
 }

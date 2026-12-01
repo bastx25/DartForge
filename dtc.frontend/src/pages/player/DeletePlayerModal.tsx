@@ -1,4 +1,5 @@
 import type { PlayerDto } from "../../dtos/player/PlayerDto";
+import { formatPlayerDisplayName } from "../../utils/formatPlayerName";
 
 interface DeletePlayerModalProps {
   player: PlayerDto;
@@ -13,7 +14,7 @@ export function DeletePlayerModal({
   onCancel,
   onConfirm,
 }: DeletePlayerModalProps) {
-  const playerName = player.displayName || `mit der Id ${player.id}`;
+  const playerName = formatPlayerDisplayName(player, `mit der Id ${player.id}`);
 
   return (
     <div

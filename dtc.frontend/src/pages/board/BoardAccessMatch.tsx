@@ -3,8 +3,9 @@ import {
   matchStatusLabel,
   statusClass,
 } from "../../enums/MatchStatus";
-import type { BoardMatchDto } from "../../services/boardAccessService";
+import type { BoardMatchDto } from "../../dtos/board/BoardMatchDto";
 import type { ScoreDraft } from "./BoardAccessPage";
+import { formatPlayerDisplayName } from "../../utils/formatPlayerName";
 
 interface BoardAccessMatchProps {
   match: BoardMatchDto;
@@ -32,9 +33,12 @@ export function BoardAccessMatch({
   setSelectedMatchId,
 }: BoardAccessMatchProps) {
   function playerLabel(match: BoardMatchDto, index: number) {
-    return (
-      match.participants[index]?.tournamentPlayer?.player?.displayName ?? "TBD"
-    );
+    const participant = match.participants[index];
+    if (!participant) return "TBD";
+    if (participant.playerName && participant.playerName.trim().length > 0) {
+      return participant.playerName;
+    }
+    return formatPlayerDisplayName(participant.tournamentPlayer?.player, "TBD");
   }
 
   function formatScheduledTime(value: string | null) {
@@ -57,8 +61,13 @@ export function BoardAccessMatch({
               Spiel {index + 1}
             </p>
             <p className="mt-1 text-sm text-gray-500">
-              {match.tournamentName} · {formatScheduledTime(match.plannedStart)}{" "}
-              Uhr
+              {[
+                match.tournamentName,
+                match.bracketName ?? match.groupName,
+                `${formatScheduledTime(match.plannedStart)} Uhr`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           </div>
           <span

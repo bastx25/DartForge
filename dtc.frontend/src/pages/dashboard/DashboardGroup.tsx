@@ -2,22 +2,50 @@ import { useEffect, useState } from "react";
 import type { GroupDto } from "../../dtos/group/GroupDto";
 import type { MatchDto } from "../../dtos/match/MatchDto";
 import { getMatchesByGroupId } from "../../services/groupService";
+import { getPublicGroupMatches } from "../../services/publicTournamentService";
 import { DashboardMatch } from "./DashboardMatch";
 
 interface DashboardGroupProps {
   group: GroupDto;
+  tournamentCode?: string;
 }
 
-export function DashboardGroup({ group }: DashboardGroupProps) {
+export function DashboardGroup({ group, tournamentCode }: DashboardGroupProps) {
   const [matches, setMatches] = useState<MatchDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
+    let isCancelled = false;
+
     const loadMatches = async () => {
-      const response = await getMatchesByGroupId(group.id);
-      setMatches(response);
+      try {
+        setLoading(true);
+        setError(null);
+        const response = tournamentCode
+          ? await getPublicGroupMatches(tournamentCode, group.id)
+          : await getMatchesByGroupId(group.id);
+        if (!isCancelled) {
+          setMatches(response);
+        }
+      } catch (err) {
+        if (!isCancelled) {
+          console.error("Fehler beim Laden der Gruppen-Matches:", err);
+          setError("Die Matches dieser Gruppe konnten nicht geladen werden.");
+        }
+      } finally {
+        if (!isCancelled) {
+          setLoading(false);
+        }
+      }
     };
 
-    loadMatches();
-  }, [group]);
+    void loadMatches();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [group.id, tournamentCode]);
 
   return (
     <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -31,16 +59,34 @@ export function DashboardGroup({ group }: DashboardGroupProps) {
             </div>
           </div>
           <span className="text-sm font-medium text-gray-500">
-            {matches?.length} {matches?.length === 1 ? "Match" : "Matches"}
+            {matches.length} {matches.length === 1 ? "Match" : "Matches"}
           </span>
         </div>
       </div>
 
-      <div className="divide-y divide-gray-100">
-        {matches.map((match, index) => {
-          return <DashboardMatch key={match.id} match={match} index={index} />;
-        })}
-      </div>
+      {loading && (
+        <div className="px-6 py-6 text-sm text-gray-400">
+          Matches werden geladen...
+        </div>
+      )}
+
+      {error && (
+        <div className="px-6 py-4 text-sm text-red-600">{error}</div>
+      )}
+
+      {!loading && !error && matches.length === 0 && (
+        <div className="px-6 py-6 text-sm text-gray-400">
+          Noch keine Matches in dieser Gruppe vorhanden.
+        </div>
+      )}
+
+      {!loading && !error && matches.length > 0 && (
+        <div className="divide-y divide-gray-100">
+          {matches.map((match, index) => (
+            <DashboardMatch key={match.id} match={match} index={index} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

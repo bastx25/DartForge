@@ -6,6 +6,7 @@ using DartForge.Contracts.Matches;
 using DartForge.Contracts.MatchParticipants;
 using DartForge.Contracts.Players;
 using DartForge.Contracts.Public;
+using DartForge.Contracts.TournamentPlayers;
 using DartForge.Contracts.Tournaments;
 using DartForge.EF.Models;
 using Mapster;
@@ -45,10 +46,24 @@ public sealed class MappingConfig : IRegister
         config.NewConfig<UpdateMatchParticipantDto, MatchParticipant>();
 
         config.NewConfig<Match, MatchDto>()
-            .Map(dest => dest.BoardLabel, src => src.Board != null ? src.Board.Label : null);
+            .Map(dest => dest.BoardLabel, src => src.Board != null ? src.Board.Label : null)
+            .Map(dest => dest.Participants, src => src.Participants.OrderBy(p => p.Id).ToList());
 
         config.NewConfig<Match, BoardMatchDto>()
-            .Map(dest => dest.MatchId, src => src.Id);
+            .Map(dest => dest.MatchId, src => src.Id)
+            .Map(dest => dest.BracketName, src => src.Bracket != null ? src.Bracket.Name : null)
+            .Map(dest => dest.GroupName, src => src.Group != null ? src.Group.Name : null)
+            .Map(dest => dest.TournamentName, src =>
+                src.Bracket != null && src.Bracket.Tournament != null
+                    ? src.Bracket.Tournament.Name
+                    : src.Group != null && src.Group.Tournament != null
+                        ? src.Group.Tournament.Name
+                        : null)
+            .Map(dest => dest.Participants, src => src.Participants.OrderBy(p => p.Id).ToList());
+
+        config.NewConfig<TournamentPlayer, TournamentPlayerDto>();
+        config.NewConfig<CreateTournamentPlayerDto, TournamentPlayer>();
+        config.NewConfig<UpdateTournamentPlayerDto, TournamentPlayer>();
 
         config.NewConfig<CreateMatchDto, Match>();
         config.NewConfig<UpdateMatchDto, Match>();

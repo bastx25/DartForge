@@ -7,6 +7,7 @@ import {
 } from "../services/locationService";
 import type { LocationDto } from "../dtos/location/LocationDto";
 import type { CreateLocationDto } from "../dtos/location/CreateLocationDto";
+import { getApiErrorMessage } from "../utils/apiError";
 
 export function useLocations() {
   const [locations, setLocations] = useState<LocationDto[]>([]);
@@ -59,6 +60,7 @@ export function useLocations() {
 
     try {
       setDeleting(true);
+      setError(null);
 
       await deleteLocation(locationToDelete.id);
 
@@ -75,7 +77,10 @@ export function useLocations() {
       setLocationToDelete(null);
     } catch (error) {
       console.error("Fehler beim Löschen der Location:", error);
-      setError("Die Location konnte nicht gelöscht werden.");
+      setError(
+        getApiErrorMessage(error, "Die Location konnte nicht gelöscht werden."),
+      );
+      setLocationToDelete(null);
     } finally {
       setDeleting(false);
     }

@@ -1,5 +1,8 @@
 using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.Groups;
+using DartForge.Contracts.MatchMaker;
+using DartForge.Contracts.TournamentPlayers;
 using DartForge.Contracts.Tournaments;
 using DartForge.EF.Models;
 using MapsterMapper;
@@ -12,17 +15,23 @@ public class TournamentService : ITournamentService
     private readonly IUnitOfWork _uow;
     private readonly ITournamentAuthorizationService _authService;
     private readonly ITournamentCodeGenerator _codeGenerator;
+    private readonly IMatchMakerService _matchMakerService;
+    private readonly ITournamentPlayerService _tournamentPlayerService;
     private readonly IMapper _mapper;
 
     public TournamentService(
         IUnitOfWork uow,
         ITournamentAuthorizationService authService,
         ITournamentCodeGenerator codeGenerator,
+        IMatchMakerService matchMakerService,
+        ITournamentPlayerService tournamentPlayerService,
         IMapper mapper)
     {
         _uow = uow;
         _authService = authService;
         _codeGenerator = codeGenerator;
+        _matchMakerService = matchMakerService;
+        _tournamentPlayerService = tournamentPlayerService;
         _mapper = mapper;
     }
 
@@ -163,6 +172,153 @@ public class TournamentService : ITournamentService
         }
 
         await _uow.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<TournamentConfigDto>?> GetConfigsAsync(
+        int tournamentId,
+        string ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await _authService.HasTournamentAccessAsync(tournamentId, ownerId))
+        {
+            return null;
+        }
+
+        var configs = await _uow.Repository<TournamentConfig>().GetAllAsync(
+            predicate: c => c.TournamentId == tournamentId,
+            sortBy: nameof(TournamentConfig.VersionNr),
+            descending: true,
+            cancellationToken: cancellationToken);
+
+        return configs.AdaptTraced<List<TournamentConfigDto>>(_mapper);
+    }
+
+    public async Task<TournamentConfigDto?> AddConfigAsync(
+        int tournamentId,
+        CreateTournamentConfigDto dto,
+        string ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(dto);
+
+        if (!await _authService.HasTournamentAccessAsync(tournamentId, ownerId))
+        {
+            return null;
+        }
+
+        var existingConfigs = await _uow.Repository<TournamentConfig>().GetAllAsync(
+            predicate: c => c.TournamentId == tournamentId,
+            cancellationToken: cancellationToken);
+
+        var nextVersion = existingConfigs.Count > 0
+            ? existingConfigs.Max(c => c.VersionNr) + 1
+            : 1;
+
+        var entity = dto.AdaptTraced<TournamentConfig>(_mapper);
+        entity.TournamentId = tournamentId;
+        entity.VersionNr = nextVersion;
+
+        var created = await _uow.Repository<TournamentConfig>().AddAsync(entity, cancellationToken);
+        await _uow.SaveChangesAsync(cancellationToken);
+
+        return created.AdaptTraced<TournamentConfigDto>(_mapper);
+    }
+
+    public async Task<IReadOnlyList<GroupDto>?> GetGroupsAsync(
+        int tournamentId,
+        string ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!await _authService.HasTournamentAccessAsync(tournamentId, ownerId))
+        {
+            return null;
+        }
+
+        var groups = await _uow.Repository<Group>().GetAllAsync(
+            predicate: g => g.TournamentId == tournamentId,
+            sortBy: nameof(Group.Sequence),
+            cancellationToken: cancellationToken);
+
+        return groups.AdaptTraced<List<GroupDto>>(_mapper);
+    }
+
+    public Task<IReadOnlyList<TournamentPlayerDto>?> GetPlayersAsync(
+        int tournamentId,
+        string ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        return _tournamentPlayerService.GetByTournamentIdAsync(tournamentId, ownerId, cancellationToken);
+    }
+
+    public async Task<bool> GenerateGroupsAsync(
+        int tournamentId,
+        GenerateGroupsDto dto,
+        string ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(dto);
+
+        if (!await _authService.HasTournamentAccessAsync(tournamentId, ownerId))
+        {
+            return false;
+        }
+
+        if (dto.PlayerIds is not null && !await _authService.HasAllPlayersAccessAsync(dto.PlayerIds, ownerId))
+        {
+            throw new InvalidOperationException("Mindestens ein ausgewählter Spieler gehört nicht zu deinem Benutzerkonto.");
+        }
+
+        await _matchMakerService.GenerateGroupsAsync(tournamentId, dto);
+        return true;
+    }
+
+    public async Task<bool> SaveManualGroupsAsync(
+        int tournamentId,
+        ManualGroupSetupDto dto,
+        string ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(dto);
+
+        if (!await _authService.HasTournamentAccessAsync(tournamentId, ownerId))
+        {
+            return false;
+        }
+
+        var playerIds = dto.Groups?
+            .SelectMany(g => g.PlayerIds)
+            .Distinct()
+            .ToList() ?? new List<int>();
+
+        if (playerIds.Count > 0 && !await _authService.HasAllPlayersAccessAsync(playerIds, ownerId))
+        {
+            throw new InvalidOperationException("Mindestens ein ausgewählter Spieler gehört nicht zu deinem Benutzerkonto.");
+        }
+
+        await _matchMakerService.SaveManualGroupsAsync(tournamentId, dto);
+        return true;
+    }
+
+    public async Task<bool> GenerateKnockoutAsync(
+        int tournamentId,
+        GenerateGroupsDto dto,
+        string ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(dto);
+
+        if (!await _authService.HasTournamentAccessAsync(tournamentId, ownerId))
+        {
+            return false;
+        }
+
+        if (dto.PlayerIds is not null && !await _authService.HasAllPlayersAccessAsync(dto.PlayerIds, ownerId))
+        {
+            throw new InvalidOperationException("Mindestens ein ausgewählter Spieler gehört nicht zu deinem Benutzerkonto.");
+        }
+
+        await _matchMakerService.GenerateKnockoutAsync(tournamentId, dto);
         return true;
     }
 }

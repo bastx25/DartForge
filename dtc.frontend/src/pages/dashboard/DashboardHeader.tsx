@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PublicTournamentDto } from "../../dtos/public/PublicTournamentDto";
 import type { GroupDto } from "../../dtos/group/GroupDto";
-import type { BraketDto } from "../../dtos/brakets/BraketDto";
+import type { BracketDto } from "../../dtos/brackets/BracketDto";
 
 export interface SavedTournamentItem {
   code: string;
@@ -22,7 +22,7 @@ interface DashboardHeaderProps {
   selectedFilter: string;
   onFilterChange: (filter: string) => void;
   groups: GroupDto[];
-  brakets: BraketDto[];
+  brackets: BracketDto[];
 }
 
 export function DashboardHeader({
@@ -37,7 +37,7 @@ export function DashboardHeader({
   selectedFilter,
   onFilterChange,
   groups,
-  brakets,
+  brackets,
 }: DashboardHeaderProps) {
   const [inputCode, setInputCode] = useState("");
 
@@ -98,7 +98,7 @@ export function DashboardHeader({
           </form>
 
           {/* Phase / Group Filter (Only relevant if active tournament exists) */}
-          {activeCode && (groups.length > 0 || brakets.length > 0) && (
+          {activeCode && (groups.length > 0 || brackets.length > 0) && (
             <div className="w-full sm:w-64">
               <label
                 htmlFor="dashboard-filter"
@@ -125,15 +125,15 @@ export function DashboardHeader({
                   </optgroup>
                 )}
 
-                {brakets.length > 0 && (
+                {brackets.length > 0 && (
                   <optgroup label="K.-o.-Phase">
                     <option value="knockout-all">Alle K.-o.-Runden</option>
-                    {brakets.map((braket) => (
+                    {brackets.map((bracket) => (
                       <option
-                        key={`braket-${braket.id}`}
-                        value={`braket-${braket.id}`}
+                        key={`bracket-${bracket.id}`}
+                        value={`bracket-${bracket.id}`}
                       >
-                        {braket.name}
+                        {bracket.name ?? `Runde ${bracket.sequence}`}
                       </option>
                     ))}
                   </optgroup>

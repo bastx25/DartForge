@@ -4,6 +4,7 @@ using DartForge.Contracts.Boards;
 using DartForge.EF.Models;
 using DartForge.Shared.Enums;
 using MapsterMapper;
+using Microsoft.EntityFrameworkCore;
 
 namespace DartForge.Api.Services
 {
@@ -26,6 +27,7 @@ namespace DartForge.Api.Services
         public async Task<IReadOnlyList<BoardDto>> GetAllByOwnerAsync(string ownerId, CancellationToken cancellationToken = default)
         {
             var boards = await _uow.Repository<Board>().GetAllAsync(
+                include: q => q.Include(b => b.Location),
                 predicate: b => b.OwnerId == ownerId,
                 cancellationToken: cancellationToken);
 
@@ -41,6 +43,7 @@ namespace DartForge.Api.Services
             }
 
             var boards = await _uow.Repository<Board>().GetAllAsync(
+                include: q => q.Include(b => b.Location),
                 predicate: b => b.LocationId == locationId && b.OwnerId == ownerId,
                 cancellationToken: cancellationToken);
 
@@ -49,7 +52,12 @@ namespace DartForge.Api.Services
 
         public async Task<BoardDto?> GetByIdAsync(int id, string ownerId, CancellationToken cancellationToken = default)
         {
-            var board = await _uow.Repository<Board>().GetByKeyAsync(cancellationToken, id);
+            var board = await _uow.Repository<Board>().GetByKeyAsync(
+                include: q => q.Include(b => b.Location),
+                asNoTracking: true,
+                splitQuery: false,
+                cancellationToken: cancellationToken,
+                id);
             if (board is null || board.OwnerId != ownerId)
             {
                 return null;
@@ -72,7 +80,14 @@ namespace DartForge.Api.Services
             var created = await _uow.Repository<Board>().AddAsync(entity, cancellationToken);
             await _uow.SaveChangesAsync(cancellationToken);
 
-            return created.AdaptTraced<BoardDto>(_mapper);
+            var reloaded = await _uow.Repository<Board>().GetByKeyAsync(
+                include: q => q.Include(b => b.Location),
+                asNoTracking: true,
+                splitQuery: false,
+                cancellationToken: cancellationToken,
+                created.Id);
+
+            return (reloaded ?? created).AdaptTraced<BoardDto>(_mapper);
         }
 
         public async Task<BoardDto?> UpdateAsync(int id, UpdateBoardDto dto, string ownerId, CancellationToken cancellationToken = default)
@@ -98,7 +113,14 @@ namespace DartForge.Api.Services
 
             await _uow.SaveChangesAsync(cancellationToken);
 
-            return updatedEntity!.AdaptTraced<BoardDto>(_mapper);
+            var reloaded = await _uow.Repository<Board>().GetByKeyAsync(
+                include: q => q.Include(b => b.Location),
+                asNoTracking: true,
+                splitQuery: false,
+                cancellationToken: cancellationToken,
+                id);
+
+            return (reloaded ?? updatedEntity!).AdaptTraced<BoardDto>(_mapper);
         }
 
         public async Task<bool> DeleteAsync(int id, string ownerId, CancellationToken cancellationToken = default)
@@ -184,17 +206,22 @@ namespace DartForge.Api.Services
                 var player1Id = participants[0].TournamentPlayerId;
                 var player2Id = participants[1].TournamentPlayerId;
 
-                if (!playerAvailabilities.ContainsKey(player1Id))
+                var defaultAvailability = new List<Availability>
                 {
-                    throw new InvalidOperationException(
-                        $"TournamentPlayer {player1Id} hat keine Availability.");
-                }
+                    new Availability
+                    {
+                        Start = startTime,
+                        End = startTime.AddYears(10)
+                    }
+                };
 
-                if (!playerAvailabilities.ContainsKey(player2Id))
-                {
-                    throw new InvalidOperationException(
-                        $"TournamentPlayer {player2Id} hat keine Availability.");
-                }
+                var p1Availabilities = playerAvailabilities.TryGetValue(player1Id, out var a1) && a1.Count > 0
+                    ? a1
+                    : defaultAvailability;
+
+                var p2Availabilities = playerAvailabilities.TryGetValue(player2Id, out var a2) && a2.Count > 0
+                    ? a2
+                    : defaultAvailability;
 
                 DateTimeOffset? selectedStart = null;
                 DateTimeOffset? selectedEnd = null;
@@ -209,8 +236,8 @@ namespace DartForge.Api.Services
                     var playerSlot = FindEarliestCommonFreeSlot(
                         earliestPossibleStart,
                         matchDuration,
-                        playerAvailabilities[player1Id],
-                        playerAvailabilities[player2Id],
+                        p1Availabilities,
+                        p2Availabilities,
                         playerBusySlots[player1Id],
                         playerBusySlots[player2Id]);
 
@@ -307,20 +334,17 @@ namespace DartForge.Api.Services
                             return (candidateStart, candidateEnd);
                         }
 
-                        // Wir müssen nach dem nächsten belegten Slot weitersuchen.
-                        var nextBusyStart = player1BusySlots
+                        // Wir müssen nach dem Ende der überschneidenden belegten Slots weitersuchen.
+                        var nextBusyEnd = player1BusySlots
                             .Concat(player2BusySlots)
-                            .Where(b => b.End > candidateStart)
-                            .Select(b => b.Start)
-                            .OrderBy(x => x)
-                            .FirstOrDefault();
-
-                        if (nextBusyStart == default)
-                            break;
+                            .Where(b => Overlaps(candidateStart, candidateEnd, b.Start, b.End))
+                            .Select(b => b.End)
+                            .DefaultIfEmpty(candidateStart.AddMinutes(1))
+                            .Max();
 
                         candidateStart = Max(
                             candidateStart.AddMinutes(1),
-                            nextBusyStart);
+                            nextBusyEnd);
                     }
                 }
             }

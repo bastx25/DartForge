@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { createTournament } from "../services/tournamentService";
 import type { CreateTournamentDto } from "../dtos/tournament/CreateTournamentDto";
+import { getApiErrorMessage } from "../utils/apiError";
 
 export function useCreateTournament() {
   const [adding, setAdding] = useState(false);
@@ -15,7 +16,9 @@ export function useCreateTournament() {
       return await createTournament(tournament);
     } catch (error) {
       console.error("Fehler beim Erstellen des Turniers:", error);
-      setError("Das Turnier konnte nicht erstellt werden.");
+      setError(
+        getApiErrorMessage(error, "Das Turnier konnte nicht erstellt werden."),
+      );
       return null;
     } finally {
       setAdding(false);

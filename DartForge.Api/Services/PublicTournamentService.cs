@@ -69,6 +69,10 @@ namespace DartForge.Api.Services
                 .OrderByDescending(c => c.VersionNr)
                 .FirstOrDefault();
 
+            var totalMatches = await _uow.Repository<Match>().CountAsync(m =>
+                (m.Group != null && m.Group.TournamentId == tournament.Id) ||
+                (m.Bracket != null && m.Bracket.TournamentId == tournament.Id));
+
             return new PublicTournamentDto
             {
                 Id = tournament.Id,
@@ -77,6 +81,7 @@ namespace DartForge.Api.Services
                 Description = tournament.Description,
                 Status = tournament.Status,
                 StartDate = tournament.StartDate,
+                TotalMatches = totalMatches,
                 Config = latestConfig?.AdaptTraced<TournamentConfigDto>(_mapper),
                 Groups = groups.AdaptTraced<List<GroupDto>>(_mapper),
                 Brackets = brackets.AdaptTraced<List<BracketDto>>(_mapper)

@@ -7,6 +7,7 @@ import {
 } from "../services/playerService";
 import type { PlayerDto } from "../dtos/player/PlayerDto";
 import type { CreatePlayerDto } from "../dtos/player/CreatePlayerDto";
+import { getApiErrorMessage } from "../utils/apiError";
 
 export function usePlayers() {
   const [players, setPlayers] = useState<PlayerDto[]>([]);
@@ -68,8 +69,12 @@ export function usePlayers() {
     } catch (error) {
       console.error("Fehler beim Löschen des Spielers:", error);
       setError(
-        "Der Spieler konnte nicht gelöscht werden. Ist der Spieler eventuell noch in einem Turnier?",
+        getApiErrorMessage(
+          error,
+          "Der Spieler konnte nicht gelöscht werden. Ist der Spieler eventuell noch in einem Turnier?",
+        ),
       );
+      setPlayerToDelete(null);
     } finally {
       setDeleting(false);
     }

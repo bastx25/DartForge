@@ -3,6 +3,7 @@ using DartForge.Api.Interfaces;
 using DartForge.Contracts.Locations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace DartForge.Api.Controllers;
 
@@ -80,12 +81,19 @@ public class LocationController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var deleted = await _locationService.DeleteAsync(id, userId, cancellationToken);
-        if (!deleted)
+        try
         {
-            return NotFound(new { message = "Austragungsort nicht gefunden oder Zugriff verweigert." });
-        }
+            var deleted = await _locationService.DeleteAsync(id, userId, cancellationToken);
+            if (!deleted)
+            {
+                return NotFound(new { message = "Austragungsort nicht gefunden oder Zugriff verweigert." });
+            }
 
-        return NoContent();
+            return NoContent();
+        }
+        catch (DbUpdateException)
+        {
+            return BadRequest(new { message = "Austragungsort konnte nicht gelöscht werden. Wird er noch von einem Turnier oder Dartboard verwendet?" });
+        }
     }
 }

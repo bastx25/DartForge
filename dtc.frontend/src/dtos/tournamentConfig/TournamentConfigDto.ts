@@ -12,7 +12,7 @@ export const tournamentConfigDtoSchema = z.object({
   groupCount: z.number().int(),
   playersPerGroup: z.number().int().nullable(),
   qualifiersPerGroup: z.number().int(),
-  knockoutDrawMode: z.nativeEnum(KnockoutDrawMode).optional(),
+  knockoutDrawMode: z.enum(KnockoutDrawMode).optional(),
 });
 
 export type TournamentConfigDto = z.infer<typeof tournamentConfigDtoSchema>;

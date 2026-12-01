@@ -1,40 +1,38 @@
-import axios from "axios";
 import type { CreateTournamentDto } from "../dtos/tournament/CreateTournamentDto";
-import type { TournamentDto } from "../dtos/tournament/TournamentDto";
+import type {
+  TournamentDetailDto,
+  TournamentDto,
+} from "../dtos/tournament/TournamentDto";
+import type { UpdateTournamentDto } from "../dtos/tournament/UpdateTournamentDto";
 import type { GenerateGroupsDto } from "../dtos/matchMaker/GenerateGroupDto";
 import type { GroupDto } from "../dtos/group/GroupDto";
-import type { BraketDto } from "../dtos/brakets/BraketDto";
+import type { BracketDto } from "../dtos/brackets/BracketDto";
+import type { CreateTournamentConfigDto } from "../dtos/tournamentConfig/CreateTournamentConfigDto";
 import type { TournamentConfigDto } from "../dtos/tournamentConfig/TournamentConfigDto";
 import type { TournamentPlayerDto } from "../dtos/tournamentPlayer/TournamentPlayerDto";
 import type { ManualGroupSetupDto } from "../dtos/matchMaker/ManualGroupDto";
+import { apiClient } from "./apiClient";
 
 export async function createTournament(
   data: CreateTournamentDto,
 ): Promise<TournamentDto> {
-  const response = await axios.post<TournamentDto>("/api/tournaments", data, {
-    headers: {
-      "Content-Type": "application/json",
-    },
-  });
-
+  const response = await apiClient.post<TournamentDto>("/api/tournaments", data);
   return response.data;
 }
 
-export interface TournamentQuery {
-  activeOnly?: boolean;
-  status?: number;
-  sortBy?: "startDate" | "name";
-  isDescending?: boolean;
-  pageNumber?: number;
-  pageSize?: number;
+export async function updateTournament(
+  id: number,
+  data: UpdateTournamentDto,
+): Promise<TournamentDto> {
+  const response = await apiClient.put<TournamentDto>(
+    `/api/tournaments/${id}`,
+    data,
+  );
+  return response.data;
 }
 
-export async function getTournaments(
-  query: TournamentQuery = {},
-): Promise<TournamentDto[]> {
-  const response = await axios.get<TournamentDto[]>("/api/tournaments", {
-    params: query,
-  });
+export async function getTournaments(): Promise<TournamentDto[]> {
+  const response = await apiClient.get<TournamentDto[]>("/api/tournaments");
   return response.data;
 }
 
@@ -42,76 +40,75 @@ export async function generateKnockout(
   id: number,
   data: GenerateGroupsDto,
 ): Promise<void> {
-  await axios.post(`/api/tournaments/${id}/generate-knockout`, data, {
-    headers: {
-      "Content-Type": "application/json",
-    },
-  });
+  await apiClient.post(`/api/tournaments/${id}/generate-knockout`, data);
 }
 
 export async function generateGroups(
   id: number,
   data: GenerateGroupsDto,
 ): Promise<void> {
-  await axios.post(`/api/tournaments/${id}/generate-groups`, data, {
-    headers: {
-      "Content-Type": "application/json",
-    },
-  });
+  await apiClient.post(`/api/tournaments/${id}/generate-groups`, data);
 }
 
-export async function getTournament(id: number): Promise<TournamentDto> {
-  const response = await axios.get<TournamentDto>(`/api/tournaments/${id}`);
+export async function getTournament(id: number): Promise<TournamentDetailDto> {
+  const response = await apiClient.get<TournamentDetailDto>(
+    `/api/tournaments/${id}`,
+  );
   return response.data;
 }
 
 export async function getTPlayers(id: number): Promise<TournamentPlayerDto[]> {
-  const response = await axios.get<TournamentPlayerDto[]>(
+  const response = await apiClient.get<TournamentPlayerDto[]>(
     `/api/tournaments/${id}/players`,
   );
   return response.data;
 }
 
 export async function deleteTournament(id: number): Promise<void> {
-  await axios.delete(`/api/tournaments/${id}`);
+  await apiClient.delete(`/api/tournaments/${id}`);
 }
 
 export async function getGroupsByTournamentId(
   tournamentId: number,
 ): Promise<GroupDto[]> {
-  const response = await axios.get<GroupDto[]>(
+  const response = await apiClient.get<GroupDto[]>(
     `/api/tournaments/${tournamentId}/groups`,
   );
   return response.data ?? [];
 }
 
-export async function getBraketsByTournamentId(
+export async function getBracketsByTournamentId(
   tournamentId: number,
-): Promise<BraketDto[]> {
-  const response = await axios.get<BraketDto[]>(
-    `/api/tournaments/${tournamentId}/brakets`,
+): Promise<BracketDto[]> {
+  const response = await apiClient.get<BracketDto[]>(
+    `/api/brackets/tournament/${tournamentId}`,
   );
-
   return response.data ?? [];
 }
 
 export async function getTConfigsByTournamentId(
   tournamentId: number,
 ): Promise<TournamentConfigDto[]> {
-  const response = await axios.get<TournamentConfigDto[]>(
+  const response = await apiClient.get<TournamentConfigDto[]>(
     `/api/tournaments/${tournamentId}/configs`,
   );
-
   return response.data ?? [];
+}
+
+export async function addTournamentConfig(
+  tournamentId: number,
+  data: CreateTournamentConfigDto,
+): Promise<TournamentConfigDto> {
+  const response = await apiClient.post<TournamentConfigDto>(
+    `/api/tournaments/${tournamentId}/configs`,
+    data,
+  );
+  return response.data;
 }
 
 export async function saveManualGroups(
   id: number,
   data: ManualGroupSetupDto,
 ): Promise<void> {
-  await axios.post(`/api/tournaments/${id}/manual-groups`, data, {
-    headers: {
-      "Content-Type": "application/json",
-    },
-  });
+  await apiClient.post(`/api/tournaments/${id}/manual-groups`, data);
 }

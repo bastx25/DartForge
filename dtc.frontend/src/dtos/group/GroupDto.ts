@@ -5,7 +5,7 @@ export const groupDtoSchema = z.object({
   tournamentId: z.number(),
   sequence: z.number(),
   name: z.string(),
-  qualifiersCount: z.number(),
+  qualifiersPerGroup: z.number(),
 });
 
 export type GroupDto = z.infer<typeof groupDtoSchema>;

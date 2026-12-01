@@ -7,14 +7,7 @@ export enum TournamentStatus {
 }
 
 export function tournamentStatusLabel(status: TournamentStatus) {
-  switch (status) {
-    case TournamentStatus.Scheduled:
-      return "Geplant";
-    case TournamentStatus.InProgress:
-      return "Laufend";
-    default:
-      return "Aktiv";
-  }
+  return tournamentStatusLabels[status] ?? "Unbekannt";
 }
 
 export const tournamentStatusClasses: Record<TournamentStatus, string> = {

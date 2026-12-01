@@ -37,18 +37,21 @@ export function BoardPage() {
 
   function getBoardLocation(locationId: number): string {
     const location = locations.find((location) => location.id === locationId);
-    console.log(locationId);
-    return location?.name ?? "fail";
+    const boardWithName = boards.find((b) => b.locationId === locationId && b.locationName);
+    return location?.name ?? boardWithName?.locationName ?? "—";
   }
 
   useEffect(() => {
     const loadLocations = async () => {
-      const locations = await getLocations();
-
-      setLocations(locations);
+      try {
+        const locations = await getLocations();
+        setLocations(locations);
+      } catch (err) {
+        console.error("Fehler beim Laden der Austragungsorte:", err);
+      }
     };
 
-    loadLocations();
+    void loadLocations();
   }, []);
 
   return (

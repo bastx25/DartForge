@@ -1,16 +1,17 @@
 import type { TournamentStatus } from "../../enums/TournamentStatus";
 import type { GroupDto } from "../group/GroupDto";
-import type { BraketDto } from "../brakets/BraketDto";
+import type { BracketDto } from "../brackets/BracketDto";
 import type { TournamentConfigDto } from "../tournamentConfig/TournamentConfigDto";
 
 export interface PublicTournamentDto {
   id: number;
   name: string;
   code: string;
-  description?: string;
+  description?: string | null;
   status: TournamentStatus;
   startDate: string;
-  config?: TournamentConfigDto;
+  totalMatches?: number;
+  config?: TournamentConfigDto | null;
   groups: GroupDto[];
-  brakets: BraketDto[];
+  brackets: BracketDto[];
 }

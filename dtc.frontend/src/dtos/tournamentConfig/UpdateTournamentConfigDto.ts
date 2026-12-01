@@ -1,15 +1,15 @@
 import z from "zod";
 import { TournamentMode } from "../../enums/TournamentMode";
+import { KnockoutDrawMode } from "../../enums/KnockoutDrawMode";
 
 export const updateTournamentConfigDtoSchema = z.object({
-  tournamentId: z.number().int(),
-  versionNr: z.number().int(),
   mode: z.enum(TournamentMode),
-  matchDurationMinutes: z.number().int().min(1),
-  breakBetweenMatchesMinutes: z.number().int().min(0),
-  groupCount: z.number().int().min(1),
-  playersPerGroup: z.number().int().min(1).nullable(),
-  qualifiersPerGroup: z.number().int().min(1),
+  matchDurationMinutes: z.number().int().min(1).max(240),
+  breakBetweenMatchesMinutes: z.number().int().min(0).max(120),
+  groupCount: z.number().int().min(1).max(64),
+  playersPerGroup: z.number().int().min(1).max(64).nullable(),
+  qualifiersPerGroup: z.number().int().min(1).max(64),
+  knockoutDrawMode: z.enum(KnockoutDrawMode),
 });
 
 export type UpdateTournamentConfigDto = z.infer<

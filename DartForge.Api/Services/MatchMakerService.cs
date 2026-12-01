@@ -23,22 +23,17 @@ namespace DartForge.Api.Services
         {
             ArgumentNullException.ThrowIfNull(options);
 
-            await DeleteAllTournamentGroupsAsync(tournamentId);
-            await DeleteAllTournamentBracketsAsync(tournamentId);
-
-            await SetTournamentPlayersAsync(tournamentId, options.PlayerIds);
-
-            var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
+            var existingTournaments = await _uow.Repository<Tournament>().GetAllAsync(
                 include: q => q
                     .Include(t => t.TournamentPlayers)
                     .Include(t => t.Configurations),
                 predicate: t => t.Id == tournamentId,
                 take: 1,
-                asNoTracking: false);
-            var tournament = tournaments.FirstOrDefault();
+                asNoTracking: true);
+            var existingTournament = existingTournaments.FirstOrDefault();
 
             #region Validation
-            if (tournament == null)
+            if (existingTournament == null)
                 throw new KeyNotFoundException($"Turnier {tournamentId} wurde nicht gefunden.");
 
             ValidateGroupOptions(options);
@@ -51,7 +46,61 @@ namespace DartForge.Api.Services
 
                 if (playerIds.Count != playerIds.Distinct().Count())
                     throw new InvalidOperationException("Ein Spieler darf in PlayerIds nicht mehrfach vorkommen.");
+
+                var existingPlayerEntities = await _uow.Repository<Player>().GetAllAsync(
+                    predicate: p => playerIds.Contains(p.Id));
+                if (existingPlayerEntities.Count != playerIds.Count)
+                {
+                    var foundIds = existingPlayerEntities.Select(p => p.Id).ToHashSet();
+                    var missing = playerIds.Where(id => !foundIds.Contains(id)).ToArray();
+                    throw new KeyNotFoundException(
+                        $"Folgende Spieler wurden nicht gefunden: {string.Join(", ", missing)}.");
+                }
             }
+
+            var selectedPlayerCount = playerIds?.Count ?? existingTournament.TournamentPlayers.Count;
+
+            if (selectedPlayerCount == 0)
+                throw new InvalidOperationException("Für das Turnier wurden keine Spieler gefunden.");
+
+            if (options.GroupCount > selectedPlayerCount)
+                throw new InvalidOperationException(
+                    "Die Anzahl der Gruppen darf die Anzahl der ausgewählten Spieler nicht überschreiten.");
+
+            if (options.QualifiersPerGroup > selectedPlayerCount / options.GroupCount)
+            {
+                throw new InvalidOperationException(
+                    "Die Anzahl der Qualifikanten pro Gruppe ist größer als die maximal mögliche Gruppengröße.");
+            }
+
+            var existingConfig = existingTournament.Configurations
+                .OrderByDescending(c => c.VersionNr)
+                .FirstOrDefault();
+
+            var startTime = options.StartTime ?? existingTournament.StartDate;
+            var matchDuration = options.MatchDurationMinutes ?? existingConfig?.MatchDurationMinutes ?? 30;
+            var breakMinutes = options.BreakBetweenMatchesMinutes ?? existingConfig?.BreakBetweenMatchesMinutes ?? 5;
+
+            ValidateSchedule(startTime, matchDuration, breakMinutes);
+
+            var activeBoards = await _boardService.GetActiveBoards(existingTournament.OwnerId);
+            if (!activeBoards.Any())
+                throw new InvalidOperationException("Es sind noch keine aktiven Dartboards vorhanden. Bitte lege zuerst mindestens ein Dartboard an.");
+            #endregion Validation
+
+            await DeleteAllTournamentGroupsAsync(tournamentId);
+            await DeleteAllTournamentBracketsAsync(tournamentId);
+
+            await SetTournamentPlayersAsync(tournamentId, options.PlayerIds);
+
+            var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
+                include: q => q
+                    .Include(t => t.TournamentPlayers)
+                    .Include(t => t.Configurations),
+                predicate: t => t.Id == tournamentId,
+                take: 1,
+                asNoTracking: false);
+            var tournament = tournaments.First();
 
             var tournamentPlayers = playerIds is null
                 ? tournament.TournamentPlayers.ToList()
@@ -59,39 +108,11 @@ namespace DartForge.Api.Services
                     .Where(tp => playerIds.Contains(tp.PlayerId))
                     .ToList();
 
-            if (playerIds is not null && tournamentPlayers.Count != playerIds.Count)
-            {
-                var foundIds = tournamentPlayers.Select(tp => tp.PlayerId).ToHashSet();
-                var missing = playerIds.Where(id => !foundIds.Contains(id)).ToArray();
-                throw new KeyNotFoundException(
-                    $"Folgende Spieler gehören nicht zum Turnier: {string.Join(", ", missing)}.");
-            }
-
-            if (tournamentPlayers.Count == 0)
-                throw new InvalidOperationException("Für das Turnier wurden keine Spieler gefunden.");
-
-            if (options.GroupCount > tournamentPlayers.Count)
-                throw new InvalidOperationException(
-                    "Die Anzahl der Gruppen darf die Anzahl der ausgewählten Spieler nicht überschreiten.");
-
-            if (options.QualifiersPerGroup > tournamentPlayers.Count / options.GroupCount)
-            {
-                throw new InvalidOperationException(
-                    "Die Anzahl der Qualifikanten pro Gruppe ist größer als die maximal mögliche Gruppengröße.");
-            }
-
-            var hasGeneratedData = await _uow.Repository<Group>().AnyAsync(g => g.TournamentId == tournamentId)
-                || await _uow.Repository<Bracket>().AnyAsync(r => r.TournamentId == tournamentId);
-            if (hasGeneratedData)
-                throw new InvalidOperationException("Für dieses Turnier wurden bereits Gruppen oder Runden generiert.");
-            #endregion Validation
-
-            // Shuffle first, then distribute braket-robin. This gives groups whose sizes differ by at most one.
+            // Shuffle first, then distribute round-robin. This gives groups whose sizes differ by at most one.
             var shuffledPlayers = tournamentPlayers.OrderBy(_ => _random.Next()).ToList();
             var groups = new List<Group>(options.GroupCount);
-            
 
-            //Generate Empty Groups
+            // Generate Empty Groups
             for (var index = 0; index < options.GroupCount; index++)
             {
                 groups.Add(new Group
@@ -103,26 +124,29 @@ namespace DartForge.Api.Services
                 });
             }
 
-            //distribute shuffled players into groups e.g. 5 Player 2 groups : Group A: 3 Players; GroupB : 2 Players
+            // Distribute shuffled players into groups e.g. 5 Player 2 groups : Group A: 3 Players; GroupB : 2 Players
             for (var index = 0; index < shuffledPlayers.Count; index++)
             {
                 var group = groups[index % groups.Count];
                 group.TournamentPlayers.Add(shuffledPlayers[index]);
             }
 
+            await ScheduleGroupMatches(groups);
+            await _boardService.SetBoards(groups, startTime, matchDuration, breakMinutes, tournament.OwnerId);
+
             var latestConfig = tournament.Configurations
                 .OrderByDescending(c => c.VersionNr)
                 .FirstOrDefault();
 
-            var startTime = options.StartTime ?? tournament.StartDate;
-            var matchDuration = options.MatchDurationMinutes ?? latestConfig?.MatchDurationMinutes ?? 30;
-            var breakMinutes = options.BreakBetweenMatchesMinutes ?? latestConfig?.BreakBetweenMatchesMinutes ?? 5;
-
-            ValidateSchedule(startTime, matchDuration, breakMinutes);
-
-
-            await ScheduleGroupMatches(groups);
-            await _boardService.SetBoards(groups, startTime, matchDuration, breakMinutes, tournament.OwnerId);
+            if (latestConfig != null)
+            {
+                latestConfig.GroupCount = groups.Count;
+                latestConfig.PlayersPerGroup = options.PlayersPerGroup;
+                latestConfig.QualifiersPerGroup = options.QualifiersPerGroup;
+                latestConfig.MatchDurationMinutes = matchDuration;
+                latestConfig.BreakBetweenMatchesMinutes = breakMinutes;
+                latestConfig.KnockoutDrawMode = options.KnockoutDrawMode;
+            }
 
             await _uow.Repository<Group>().AddRangeAsync(groups);
             await _uow.SaveChangesAsync();
@@ -155,6 +179,30 @@ namespace DartForge.Api.Services
             var groupNames = dto.Groups.Select(g => g.Name.Trim()).ToList();
             if (groupNames.Count != groupNames.Distinct(StringComparer.OrdinalIgnoreCase).Count())
                 throw new InvalidOperationException("Die Gruppennamen müssen innerhalb des Turniers eindeutig sein.");
+
+            var existingTournament = await _uow.Repository<Tournament>().GetByKeyAsync(
+                include: q => q.Include(t => t.Configurations),
+                asNoTracking: true,
+                splitQuery: false,
+                CancellationToken.None,
+                tournamentId);
+
+            if (existingTournament == null)
+                throw new KeyNotFoundException($"Turnier {tournamentId} wurde nicht gefunden.");
+
+            var preLatestConfig = existingTournament.Configurations
+                .OrderByDescending(c => c.VersionNr)
+                .FirstOrDefault();
+
+            var preStartTime = dto.StartTime ?? existingTournament.StartDate;
+            var preMatchDuration = dto.MatchDurationMinutes ?? preLatestConfig?.MatchDurationMinutes ?? 30;
+            var preBreakMinutes = dto.BreakBetweenMatchesMinutes ?? preLatestConfig?.BreakBetweenMatchesMinutes ?? 5;
+
+            ValidateSchedule(preStartTime, preMatchDuration, preBreakMinutes);
+
+            var activeBoards = await _boardService.GetActiveBoards(existingTournament.OwnerId);
+            if (!activeBoards.Any())
+                throw new InvalidOperationException("Es sind noch keine aktiven Dartboards vorhanden. Bitte lege zuerst mindestens ein Dartboard an.");
 
             await DeleteAllTournamentGroupsAsync(tournamentId);
             await DeleteAllTournamentBracketsAsync(tournamentId);
@@ -633,8 +681,7 @@ namespace DartForge.Api.Services
                 options.BreakBetweenMatchesMinutes ??
                 latestConfig?.BreakBetweenMatchesMinutes ?? 5;
 
-            options.StartTime = groupPhaseEnd?.AddMinutes(breakMinutes);
-            var startTime = options.StartTime ?? tournament.StartDate;
+            var startTime = options.StartTime ?? groupPhaseEnd?.AddMinutes(breakMinutes) ?? tournament.StartDate;
 
             if (tiebreakPlayersFromGroup.Any())
             {
@@ -648,9 +695,12 @@ namespace DartForge.Api.Services
                         breakMinutes);
 
                 await _uow.Repository<Group>().AddAsync(createdTiebreakerGroup);
+                options.StartTime = startTime.AddMinutes(matchDuration).AddMinutes(breakMinutes);
             }
-
-            options.StartTime = startTime.AddMinutes(matchDuration).AddMinutes(breakMinutes);
+            else
+            {
+                options.StartTime = startTime;
+            }
 
             await _uow.SaveChangesAsync();
 
@@ -1158,8 +1208,19 @@ namespace DartForge.Api.Services
             }
 
             var existingPlayers = await _uow.Repository<TournamentPlayer>().GetAllAsync(
-                predicate: tp => tp.TournamentId == tournamentId);
+                predicate: tp => tp.TournamentId == tournamentId,
+                asNoTracking: false);
             var existingPlayerIds = existingPlayers.Select(tp => tp.PlayerId).ToHashSet();
+
+            var distinctSet = distinctIds.ToHashSet();
+            var toRemove = existingPlayers
+                .Where(tp => !distinctSet.Contains(tp.PlayerId))
+                .ToList();
+
+            if (toRemove.Count > 0)
+            {
+                _uow.Repository<TournamentPlayer>().RemoveRange(toRemove);
+            }
 
             var newEntries = distinctIds
                 .Where(id => !existingPlayerIds.Contains(id))
@@ -1173,6 +1234,10 @@ namespace DartForge.Api.Services
             if (newEntries.Count > 0)
             {
                 await _uow.Repository<TournamentPlayer>().AddRangeAsync(newEntries);
+            }
+
+            if (toRemove.Count > 0 || newEntries.Count > 0)
+            {
                 await _uow.SaveChangesAsync();
             }
         }

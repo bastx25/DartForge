@@ -1,14 +1,14 @@
-export enum BraketStatus {
+export enum BracketStatus {
   Scheduled = 1,
   InProgress = 2,
   Completed = 3,
 }
 
-export function braketStatusLabel(status: BraketStatus) {
+export function bracketStatusLabel(status: BracketStatus) {
   switch (status) {
-    case BraketStatus.InProgress:
+    case BracketStatus.InProgress:
       return "Läuft";
-    case BraketStatus.Completed:
+    case BracketStatus.Completed:
       return "Abgeschlossen";
     default:
       return "Geplant";

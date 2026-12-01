@@ -6,16 +6,16 @@ import { formatDate } from "../../utils/formatDate";
 
 interface DashboardTournamentDetailsProps {
   tournament: TournamentDto | PublicTournamentDto;
-  braketsLength: number;
+  bracketsLength: number;
   totalMatches: number;
-  activeBraketCount: number;
+  activeBracketCount: number;
 }
 
 export function DashboardTournamentDetails({
   tournament,
-  braketsLength,
+  bracketsLength,
   totalMatches,
-  activeBraketCount,
+  activeBracketCount,
 }: DashboardTournamentDetailsProps) {
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -86,7 +86,7 @@ export function DashboardTournamentDetails({
             <div>
               <dt className="text-gray-500">Runden</dt>
               <dd className="mt-1 text-lg font-semibold text-gray-900">
-                {braketsLength}
+                {bracketsLength}
               </dd>
             </div>
             <div>
@@ -98,7 +98,7 @@ export function DashboardTournamentDetails({
             <div>
               <dt className="text-gray-500">Laufende Runden</dt>
               <dd className="mt-1 text-lg font-semibold text-gray-900">
-                {activeBraketCount}
+                {activeBracketCount}
               </dd>
             </div>
           </dl>

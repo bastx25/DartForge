@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
 
+import { getBoard } from "../../services/boardService";
 import { getBoardForAccess } from "../../services/boardAccessService";
 import Header from "../../components/Header";
 import type { BoardDto } from "../../dtos/board/BoardDto";
@@ -27,9 +28,13 @@ export function BoardQrPage() {
 
   useEffect(() => {
     if (Number.isInteger(parsedBoardId) && parsedBoardId > 0) {
-      void getBoardForAccess(parsedBoardId)
+      void getBoard(parsedBoardId)
         .then(setBoard)
-        .catch(() => setBoard(null));
+        .catch(() =>
+          getBoardForAccess(parsedBoardId)
+            .then(setBoard)
+            .catch(() => setBoard(null)),
+        );
     }
   }, [parsedBoardId]);
 

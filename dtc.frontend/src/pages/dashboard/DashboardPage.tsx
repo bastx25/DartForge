@@ -3,11 +3,12 @@ import { useSearchParams } from "react-router";
 import Header from "../../components/Header";
 import { DashboardHeader, type SavedTournamentItem } from "./DashboardHeader";
 import { DashboardTournamentDetails } from "./DashboardTournamentDetails";
-import { DashboardBraket } from "./DashboardBraket";
+import { DashboardBracket } from "./DashboardBracket";
 import { DashboardGroup } from "./DashboardGroup";
 // import { DashboardBoards } from "./DashboardBoards";
 import type { GroupDto } from "../../dtos/group/GroupDto";
-import type { BraketDto } from "../../dtos/brakets/BraketDto";
+import type { BracketDto } from "../../dtos/brackets/BracketDto";
+import { BracketStatus } from "../../enums/BracketStatus";
 import { getPublicTournamentByCode } from "../../services/publicTournamentService";
 import {
   getSavedTournamentCodes,
@@ -183,8 +184,8 @@ export function DashboardPage() {
     return activeTournament?.groups ?? [];
   }, [activeTournament]);
 
-  const brakets: BraketDto[] = useMemo(() => {
-    return activeTournament?.brakets ?? [];
+  const brackets: BracketDto[] = useMemo(() => {
+    return activeTournament?.brackets ?? [];
   }, [activeTournament]);
 
   const visibleGroups = useMemo(() => {
@@ -198,24 +199,27 @@ export function DashboardPage() {
     return [];
   }, [groups, selectedFilter]);
 
-  const visibleBrakets = useMemo(() => {
+  const visibleBrackets = useMemo(() => {
     if (selectedFilter === "all" || selectedFilter === "knockout-all") {
-      return brakets;
+      return brackets;
     }
-    if (selectedFilter.startsWith("braket-")) {
-      const braketId = Number(selectedFilter.replace("braket-", ""));
-      return brakets.filter((b) => b.id === braketId);
+    if (selectedFilter.startsWith("bracket-")) {
+      const bracketId = Number(selectedFilter.replace("bracket-", ""));
+      return brackets.filter((b) => b.id === bracketId);
     }
     return [];
-  }, [brakets, selectedFilter]);
+  }, [brackets, selectedFilter]);
 
   const showGroupPlaceholder = selectedFilter === "all" && groups.length === 0;
-  const showBraketPlaceholder =
-    selectedFilter === "all" && brakets.length === 0;
+  const showBracketPlaceholder =
+    selectedFilter === "all" && brackets.length === 0;
 
-  const braketsLength = brakets.length;
-  const activeBraketCount = brakets.filter((b) => b.status === 1).length;
-  const totalMatches = groups.length * 3 + brakets.length * 2;
+  const bracketsLength = brackets.length;
+  const activeBracketCount = brackets.filter(
+    (b) => b.status === BracketStatus.InProgress,
+  ).length;
+  const totalMatches =
+    activeTournament?.totalMatches ?? groups.length * 3 + brackets.length * 2;
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -234,7 +238,7 @@ export function DashboardPage() {
           selectedFilter={selectedFilter}
           onFilterChange={setSelectedFilter}
           groups={groups}
-          brakets={brakets}
+          brackets={brackets}
         />
 
         {isInitializing && (
@@ -288,15 +292,15 @@ export function DashboardPage() {
           <div className="space-y-6">
             <DashboardTournamentDetails
               tournament={activeTournament}
-              braketsLength={braketsLength}
+              bracketsLength={bracketsLength}
               totalMatches={totalMatches}
-              activeBraketCount={activeBraketCount}
+              activeBracketCount={activeBracketCount}
             />
 
             {/* Filter Empty State */}
             {selectedFilter !== "all" &&
               visibleGroups.length === 0 &&
-              visibleBrakets.length === 0 && (
+              visibleBrackets.length === 0 && (
                 <section className="rounded-xl border border-dashed border-gray-300 bg-white p-8 text-center shadow-sm">
                   <h2 className="text-lg font-semibold text-gray-900">
                     Keine Matches für den ausgewählten Filter
@@ -322,12 +326,16 @@ export function DashboardPage() {
             {visibleGroups.length > 0 && (
               <div className="space-y-6">
                 {visibleGroups.map((group) => (
-                  <DashboardGroup key={group.id} group={group} />
+                  <DashboardGroup
+                    key={group.id}
+                    group={group}
+                    tournamentCode={activeTournament.code}
+                  />
                 ))}
               </div>
             )}
 
-            {showBraketPlaceholder && (
+            {showBracketPlaceholder && (
               <section className="rounded-xl border border-dashed border-gray-300 bg-white p-8 text-center shadow-sm">
                 <h2 className="text-lg font-semibold text-gray-900">
                   Noch keine Runden vorhanden
@@ -339,10 +347,14 @@ export function DashboardPage() {
               </section>
             )}
 
-            {visibleBrakets.length > 0 && (
+            {visibleBrackets.length > 0 && (
               <div className="space-y-6">
-                {visibleBrakets.map((braket) => (
-                  <DashboardBraket key={braket.id} braket={braket} />
+                {visibleBrackets.map((bracket) => (
+                  <DashboardBracket
+                    key={bracket.id}
+                    bracket={bracket}
+                    tournamentCode={activeTournament.code}
+                  />
                 ))}
               </div>
             )}

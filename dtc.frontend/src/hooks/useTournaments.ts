@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getTournaments } from "../services/tournamentService";
 import type { TournamentDto } from "../dtos/tournament/TournamentDto";
+import { getApiErrorMessage } from "../utils/apiError";
 
 export function useTournaments() {
   const [tournaments, setTournaments] = useState<TournamentDto[]>([]);
@@ -17,13 +18,15 @@ export function useTournaments() {
         setTournaments(tournaments);
       } catch (error) {
         console.error("Fehler beim Laden der Turniere:", error);
-        setError("Die Turniere konnten nicht geladen werden.");
+        setError(
+          getApiErrorMessage(error, "Die Turniere konnten nicht geladen werden."),
+        );
       } finally {
         setLoading(false);
       }
     }
 
-    fetchTournaments();
+    void fetchTournaments();
   }, []);
 
   return {

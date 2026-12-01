@@ -13,6 +13,7 @@ public class PublicTournamentDto
     public string? Description { get; set; }
     public TournamentStatus Status { get; set; }
     public DateTimeOffset StartDate { get; set; }
+    public int TotalMatches { get; set; }
     public TournamentConfigDto? Config { get; set; }
     public List<GroupDto> Groups { get; set; } = new();
     public List<BracketDto> Brackets { get; set; } = new();

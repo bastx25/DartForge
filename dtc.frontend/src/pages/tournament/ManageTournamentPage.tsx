@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import Header from "../../components/Header";
 import { getPlayers } from "../../services/playerService";
@@ -6,24 +6,30 @@ import { getBoards } from "../../services/boardService";
 import { getLocations } from "../../services/locationService";
 import type { BoardDto } from "../../dtos/board/BoardDto";
 import type { LocationDto } from "../../dtos/location/LocationDto";
-
 import {
+  addTournamentConfig,
   deleteTournament,
   generateGroups,
   generateKnockout,
-  getTConfigsByTournamentId,
   getTournament,
   getTPlayers,
   saveManualGroups,
+  updateTournament,
 } from "../../services/tournamentService";
 import { TournamentMode } from "../../enums/TournamentMode";
+import {
+  TournamentStatus,
+  tournamentStatusClasses,
+  tournamentStatusLabels,
+} from "../../enums/TournamentStatus";
 import { KnockoutDrawMode } from "../../enums/KnockoutDrawMode";
 import { DeleteTournamentModal } from "./DeleteTournamentModal";
-import type { TournamentDto } from "../../dtos/tournament/TournamentDto";
+import type { TournamentDetailDto } from "../../dtos/tournament/TournamentDto";
 import type { PlayerDto } from "../../dtos/player/PlayerDto";
 import type { TournamentConfigDto } from "../../dtos/tournamentConfig/TournamentConfigDto";
-import type { TournamentPlayerDto } from "../../dtos/tournamentPlayer/TournamentPlayerDto";
 import type { ManualGroupItemDto } from "../../dtos/matchMaker/ManualGroupDto";
+import { formatPlayerDisplayName } from "../../utils/formatPlayerName";
+import { getApiErrorMessage } from "../../utils/apiError";
 
 function getGroupName(index: number): string {
   let value = index + 1;
@@ -43,14 +49,45 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+function toDatetimeLocalValue(isoString: string): string {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function buildKnockoutStartIso(
+  timeValue: string,
+  tournamentStartDate?: string,
+): string | null {
+  const trimmed = timeValue.trim();
+  if (!trimmed) return null;
+
+  const [hoursStr, minutesStr] = trimmed.split(":");
+  const hours = Number(hoursStr);
+  const minutes = Number(minutesStr);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
+
+  const base = tournamentStartDate ? new Date(tournamentStartDate) : new Date();
+  if (Number.isNaN(base.getTime())) return null;
+
+  base.setHours(hours, minutes, 0, 0);
+  return base.toISOString();
+}
+
 export function ManageTournamentPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const tournamentId = Number(id);
 
-  const [tournament, setTournament] = useState<TournamentDto | null>(null);
+  const isValidTournamentId =
+    Number.isInteger(tournamentId) && tournamentId > 0;
+
+  const [tournament, setTournament] = useState<TournamentDetailDto | null>(
+    null,
+  );
   const [tournamentToDelete, setTournamentToDelete] =
-    useState<TournamentDto | null>(null);
+    useState<TournamentDetailDto | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [players, setPlayers] = useState<PlayerDto[]>([]);
   const [boards, setBoards] = useState<BoardDto[]>([]);
@@ -59,14 +96,14 @@ export function ManageTournamentPage() {
   const [groupCount, setGroupCount] = useState(2);
   const groupSize = 5;
   const [qualifiersPerGroup, setQualifiersPerGroup] = useState(2);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(isValidTournamentId);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [breakBetweenMatchesMinutes, setBreakBetweenMatchesMinutes] =
-    useState(0);
+    useState(5);
   const [koPhaseStartTime, setKoPhaseStartTime] = useState("");
-  const [matchDurationMinutes, setMatchDurationMinutes] = useState(0);
+  const [matchDurationMinutes, setMatchDurationMinutes] = useState(30);
   const [knockoutDrawMode, setKnockoutDrawMode] = useState<KnockoutDrawMode>(
     KnockoutDrawMode.Random,
   );
@@ -77,13 +114,143 @@ export function ManageTournamentPage() {
     { name: "Gruppe B", playerIds: [], qualifiersCount: 2 },
   ]);
 
+  // Edit tournament metadata & config state
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editLocationId, setEditLocationId] = useState(0);
+  const [editStartDateInput, setEditStartDateInput] = useState("");
+  const [editStatus, setEditStatus] = useState<TournamentStatus>(
+    TournamentStatus.Draft,
+  );
+  const [editMode, setEditMode] = useState<TournamentMode>(
+    TournamentMode.GroupStage,
+  );
+
+  const selectedTConfig: TournamentConfigDto | null = useMemo(() => {
+    if (!tournament) return null;
+    if (tournament.config) return tournament.config;
+    if (tournament.configurations && tournament.configurations.length > 0) {
+      return [...tournament.configurations].sort(
+        (a, b) => b.versionNr - a.versionNr,
+      )[0];
+    }
+    return null;
+  }, [tournament]);
+
   const assignedPlayerIds = manualGroups.flatMap((g) => g.playerIds);
   const unassignedPlayers = players.filter(
-    (p) => selectedPlayerIds.includes(p.id) && !assignedPlayerIds.includes(p.id),
+    (p) =>
+      selectedPlayerIds.includes(p.id) && !assignedPlayerIds.includes(p.id),
   );
 
   const hasBoards = boards.length > 0;
+  const hasActiveBoards = boards.some((b) => b.isActive);
   const hasLocations = locations.length > 0;
+
+  const applyLoadedData = (
+    tournamentData: TournamentDetailDto,
+    tPlayerData: Awaited<ReturnType<typeof getTPlayers>>,
+  ) => {
+    setTournament(tournamentData);
+    setSelectedPlayerIds(tPlayerData.map((p) => p.playerId));
+
+    const nonTiebreakGroups = (tournamentData.groups ?? []).filter(
+      (g) => !g.name.includes("Tiebreaker"),
+    );
+
+    if (
+      nonTiebreakGroups.length > 0 &&
+      tPlayerData.some((tp) => tp.groupId !== null)
+    ) {
+      setManualGroups(
+        nonTiebreakGroups.map((g) => ({
+          name: g.name,
+          qualifiersCount: g.qualifiersPerGroup,
+          playerIds: tPlayerData
+            .filter((tp) => tp.groupId === g.id)
+            .map((tp) => tp.playerId),
+        })),
+      );
+    }
+
+    setEditName(tournamentData.name);
+    setEditDescription(tournamentData.description ?? "");
+    setEditLocationId(tournamentData.locationId);
+    setEditStartDateInput(toDatetimeLocalValue(tournamentData.startDate));
+    setEditStatus(tournamentData.status);
+
+    const cfg =
+      tournamentData.config ??
+      (tournamentData.configurations &&
+      tournamentData.configurations.length > 0
+        ? [...tournamentData.configurations].sort(
+            (a, b) => b.versionNr - a.versionNr,
+          )[0]
+        : null);
+
+    setEditMode(cfg?.mode ?? TournamentMode.GroupStage);
+    if (cfg) {
+      setBreakBetweenMatchesMinutes(cfg.breakBetweenMatchesMinutes ?? 5);
+      setMatchDurationMinutes(cfg.matchDurationMinutes ?? 30);
+      setGroupCount(cfg.groupCount ?? 2);
+      setQualifiersPerGroup(cfg.qualifiersPerGroup ?? 2);
+      setKnockoutDrawMode(cfg.knockoutDrawMode ?? KnockoutDrawMode.Random);
+    }
+  };
+
+  useEffect(() => {
+    if (!isValidTournamentId) {
+      return;
+    }
+
+    async function load() {
+      try {
+        setLoading(true);
+        setError(null);
+
+        const [
+          tournamentData,
+          playerData,
+          tPlayerData,
+          boardData,
+          locationData,
+        ] = await Promise.all([
+          getTournament(tournamentId),
+          getPlayers(),
+          getTPlayers(tournamentId),
+          getBoards(),
+          getLocations(),
+        ]);
+
+        setPlayers(playerData);
+        setBoards(boardData);
+        setLocations(locationData);
+        applyLoadedData(tournamentData, tPlayerData);
+      } catch (err) {
+        console.error(err);
+        setError(
+          getApiErrorMessage(
+            err,
+            "Die Turnierdaten konnten nicht geladen werden.",
+          ),
+        );
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    void load();
+  }, [tournamentId, isValidTournamentId]);
+
+  const reloadTournamentState = async () => {
+    const [updatedTournament, updatedTPlayers] = await Promise.all([
+      getTournament(tournamentId),
+      getTPlayers(tournamentId),
+    ]);
+    applyLoadedData(updatedTournament, updatedTPlayers);
+  };
 
   const handleAddManualGroup = () => {
     const nextIndex = manualGroups.length;
@@ -121,7 +288,7 @@ export function ManageTournamentPage() {
   ) => {
     setManualGroups((prev) =>
       prev.map((g, i) => {
-        const withoutPlayer = g.playerIds.filter((id) => id !== playerId);
+        const withoutPlayer = g.playerIds.filter((pid) => pid !== playerId);
         if (i === targetGroupIndex) {
           return { ...g, playerIds: [...withoutPlayer, playerId] };
         }
@@ -134,20 +301,79 @@ export function ManageTournamentPage() {
     setManualGroups((prev) =>
       prev.map((g) => ({
         ...g,
-        playerIds: g.playerIds.filter((id) => id !== playerId),
+        playerIds: g.playerIds.filter((pid) => pid !== playerId),
       })),
     );
   };
 
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tournament) return;
+
+    if (!editName.trim()) {
+      setError("Der Turniername darf nicht leer sein.");
+      return;
+    }
+
+    if (!editLocationId) {
+      setError("Bitte wähle einen gültigen Austragungsort aus.");
+      return;
+    }
+
+    if (!editStartDateInput) {
+      setError("Bitte ein Startdatum auswählen.");
+      return;
+    }
+
+    try {
+      setSavingDetails(true);
+      setError(null);
+      setSuccess(null);
+
+      await updateTournament(tournament.id, {
+        locationId: editLocationId,
+        name: editName.trim(),
+        description: editDescription.trim() || null,
+        status: editStatus,
+        startDate: new Date(editStartDateInput).toISOString(),
+      });
+
+      if (selectedTConfig && editMode !== selectedTConfig.mode) {
+        await addTournamentConfig(tournament.id, {
+          mode: editMode,
+          matchDurationMinutes: selectedTConfig.matchDurationMinutes,
+          breakBetweenMatchesMinutes:
+            selectedTConfig.breakBetweenMatchesMinutes,
+          groupCount: selectedTConfig.groupCount,
+          playersPerGroup: selectedTConfig.playersPerGroup,
+          qualifiersPerGroup: selectedTConfig.qualifiersPerGroup,
+          knockoutDrawMode:
+            selectedTConfig.knockoutDrawMode ?? KnockoutDrawMode.Random,
+        });
+      }
+
+      await reloadTournamentState();
+      setEditingDetails(false);
+      setSuccess("Turnierdaten wurden aktualisiert.");
+    } catch (err) {
+      console.error(err);
+      setError(
+        getApiErrorMessage(err, "Das Turnier konnte nicht aktualisiert werden."),
+      );
+    } finally {
+      setSavingDetails(false);
+    }
+  };
+
   const handleSaveManual = async () => {
-    if (!hasBoards || !hasLocations) {
-      if (!hasBoards && !hasLocations) {
+    if (!hasActiveBoards || !hasLocations) {
+      if (!hasActiveBoards && !hasLocations) {
         setError(
-          "Es sind weder Austragungsorte noch Dartboards vorhanden. Bitte lege zuerst mindestens einen Austragungsort und mindestens ein Dartboard an.",
+          "Es sind weder Austragungsorte noch aktive Dartboards vorhanden. Bitte lege zuerst mindestens einen Austragungsort und ein aktives Dartboard an.",
         );
-      } else if (!hasBoards) {
+      } else if (!hasActiveBoards) {
         setError(
-          "Es sind noch keine Dartboards vorhanden. Bitte lege zuerst mindestens ein Dartboard an, bevor du mit der Turnierverwaltung fortfährst.",
+          "Es sind keine aktiven Dartboards vorhanden. Bitte lege zuerst mindestens ein aktives Dartboard an, bevor du mit der Turnierverwaltung fortfährst.",
         );
       } else {
         setError(
@@ -175,6 +401,11 @@ export function ManageTournamentPage() {
       }
     }
 
+    if (matchDurationMinutes < 1) {
+      setError("Die Spieldauer muss mindestens 1 Minute betragen.");
+      return;
+    }
+
     try {
       setGenerating(true);
       setError(null);
@@ -188,100 +419,30 @@ export function ManageTournamentPage() {
         knockoutDrawMode,
       });
 
-      const updated = await getTournament(tournamentId);
-      setTournament(updated);
+      await reloadTournamentState();
       setSuccess("Manuelle Gruppen und Matches wurden erfolgreich erstellt.");
     } catch (err: unknown) {
       console.error(err);
-      setError("Manuelle Gruppen konnten nicht erstellt werden.");
+      setError(
+        getApiErrorMessage(
+          err,
+          "Manuelle Gruppen konnten nicht erstellt werden.",
+        ),
+      );
     } finally {
       setGenerating(false);
     }
   };
 
-  const isValidTournamentId =
-    Number.isInteger(tournamentId) && tournamentId > 0;
-
-  useEffect(() => {
-    if (!isValidTournamentId) {
-      return;
-    }
-
-    async function load() {
-      try {
-        setLoading(true);
-        setError(null);
-
-        const [tournamentData, playerData, tPlayerData, boardData, locationData] =
-          await Promise.all([
-            getTournament(tournamentId),
-            getPlayers(),
-            getTPlayers(tournamentId),
-            getBoards(),
-            getLocations(),
-          ]);
-
-        setTournament(tournamentData);
-        setPlayers(playerData);
-        setBoards(boardData);
-        setLocations(locationData);
-
-        setSelectedPlayerIds(
-          tPlayerData.map((p: TournamentPlayerDto) => p.playerId),
-        );
-      } catch (err) {
-        console.error(err);
-        setError("Die Turnierdaten konnten nicht geladen werden.");
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    void load();
-  }, [tournamentId, isValidTournamentId]);
-
-  const [tconfigs, setConfigs] = useState<TournamentConfigDto[]>([]);
-
-  useEffect(() => {
-    if (tournament === null) return;
-
-    const loadConfig = async () => {
-      const response = await getTConfigsByTournamentId(tournament.id);
-      setConfigs(response);
-    };
-
-    loadConfig();
-  }, [tournament]);
-
-  const [selectedTConfig, setSelectedTConfig] =
-    useState<TournamentConfigDto | null>();
-  useEffect(() => {
-    const selectTConfig = async () => {
-      setSelectedTConfig(tconfigs.length > 0 ? tconfigs[0] : null);
-    };
-
-    selectTConfig();
-  }, [tconfigs]);
-
-  useEffect(() => {
-    const configFields = async () => {
-      setBreakBetweenMatchesMinutes(
-        selectedTConfig?.breakBetweenMatchesMinutes ?? 0,
-      );
-
-      setMatchDurationMinutes(selectedTConfig?.matchDurationMinutes ?? 15);
-      setGroupCount(selectedTConfig?.groupCount ?? 2);
-      setQualifiersPerGroup(selectedTConfig?.qualifiersPerGroup ?? 2);
-      setKnockoutDrawMode(
-        selectedTConfig?.knockoutDrawMode ?? KnockoutDrawMode.Random,
-      );
-    };
-
-    configFields();
-  }, [selectedTConfig]);
-
   if (!isValidTournamentId) {
-    return <div>Ungültige Turnier-ID.</div>;
+    return (
+      <>
+        <Header />
+        <main className="mx-auto max-w-4xl px-4 py-10 text-sm text-red-600">
+          Ungültige Turnier-ID.
+        </main>
+      </>
+    );
   }
 
   const selectedPlayers = selectedPlayerIds.length;
@@ -289,21 +450,21 @@ export function ManageTournamentPage() {
   const togglePlayer = (playerId: number) => {
     setSelectedPlayerIds((current) =>
       current.includes(playerId)
-        ? current.filter((id) => id !== playerId)
+        ? current.filter((pid) => pid !== playerId)
         : [...current, playerId],
     );
     setSuccess(null);
   };
 
   const handleGenerate = async () => {
-    if (!hasBoards || !hasLocations) {
-      if (!hasBoards && !hasLocations) {
+    if (!hasActiveBoards || !hasLocations) {
+      if (!hasActiveBoards && !hasLocations) {
         setError(
-          "Es sind weder Austragungsorte noch Dartboards vorhanden. Bitte lege zuerst mindestens einen Austragungsort und mindestens ein Dartboard an.",
+          "Es sind weder Austragungsorte noch aktive Dartboards vorhanden. Bitte lege zuerst mindestens einen Austragungsort und ein aktives Dartboard an.",
         );
-      } else if (!hasBoards) {
+      } else if (!hasActiveBoards) {
         setError(
-          "Es sind noch keine Dartboards vorhanden. Bitte lege zuerst mindestens ein Dartboard an, bevor du mit der Turnierverwaltung fortfährst.",
+          "Es sind keine aktiven Dartboards vorhanden. Bitte lege zuerst mindestens ein aktives Dartboard an, bevor du mit der Turnierverwaltung fortfährst.",
         );
       } else {
         setError(
@@ -318,58 +479,8 @@ export function ManageTournamentPage() {
       return;
     }
 
-    // if (
-    //   !isPowerOfTwo(qualifiersPerGroup * groupCount) &&
-    //   selectedTConfig?.mode == TournamentMode.GroupStageandKnockout
-    // ) {
-    //   setError(
-    //     "Es kann keine Ko-Phase genertiert werden, da die Gruppen oder Weiterkommenden Spieler keine 2er Potenz ergeben",
-    //   );
-    //   return;
-    // }
-
-    try {
-      setGenerating(true);
-      setError(null);
-      setSuccess(null);
-
-      console.log("matches werden erstellt");
-
-      await generateGroups(tournamentId, {
-        groupCount,
-        playersPerGroup: groupSize,
-        qualifiersPerGroup,
-        startTime: tournament?.startDate ?? new Date().toISOString(),
-        matchDurationMinutes: matchDurationMinutes,
-        breakBetweenMatchesMinutes: breakBetweenMatchesMinutes,
-        playerIds: selectedPlayerIds,
-        knockoutDrawMode,
-      });
-
-      const updated = await getTournament(tournamentId);
-      setTournament(updated);
-      setSuccess("Gruppen und Matches wurden erfolgreich erstellt.");
-    } catch (err) {
-      console.error(err);
-      setError("Gruppen und Matches konnten nicht erstellt werden.");
-    } finally {
-      setGenerating(false);
-    }
-  };
-
-  const knockoutPrepared = true;
-  // brakets?.some((braket) => braket.phase === BraketPhase.Knockout) ?? false;
-
-  const knockoutGenerated = false;
-  // brakets
-  //   ?.filter((braket) => braket.phase === BraketPhase.Knockout)
-  //   .some((braket) => braket.matches.length > 0) ?? false;
-
-  const handleGenerateKnockout = async () => {
-    if (!hasBoards) {
-      setError(
-        "Es sind noch keine Dartboards vorhanden. Bitte lege zuerst mindestens ein Dartboard an, bevor du mit der Turnierverwaltung fortfährst.",
-      );
+    if (matchDurationMinutes < 1) {
+      setError("Die Spieldauer muss mindestens 1 Minute betragen.");
       return;
     }
 
@@ -377,22 +488,85 @@ export function ManageTournamentPage() {
       setGenerating(true);
       setError(null);
       setSuccess(null);
-      await generateKnockout(tournamentId, {
+
+      await generateGroups(tournamentId, {
         groupCount,
         playersPerGroup: groupSize,
         qualifiersPerGroup,
-        startTime: koPhaseStartTime,
-        matchDurationMinutes: matchDurationMinutes,
-        breakBetweenMatchesMinutes: breakBetweenMatchesMinutes,
+        startTime: tournament?.startDate ?? new Date().toISOString(),
+        matchDurationMinutes,
+        breakBetweenMatchesMinutes,
         playerIds: selectedPlayerIds,
         knockoutDrawMode,
       });
 
-      setTournament(await getTournament(tournamentId));
-      setSuccess("Die K.-o.-Phase wurde aus den Match-Siegen generiert.");
+      await reloadTournamentState();
+      setSuccess("Gruppen und Matches wurden erfolgreich erstellt.");
     } catch (err) {
       console.error(err);
-      setError("Die K.-o.-Phase konnte nicht generiert werden.");
+      setError(
+        getApiErrorMessage(
+          err,
+          "Gruppen und Matches konnten nicht erstellt werden.",
+        ),
+      );
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const hasGroups = (tournament?.groups?.length ?? 0) > 0;
+  const hasBrackets = (tournament?.brackets?.length ?? 0) > 0;
+  const hasTiebreakers = (tournament?.groups ?? []).some((g) =>
+    g.name.includes("Tiebreaker"),
+  );
+  const knockoutPrepared =
+    selectedTConfig?.mode === TournamentMode.GroupStageandKnockout;
+
+  const handleGenerateKnockout = async () => {
+    if (!hasActiveBoards) {
+      setError(
+        "Es sind keine aktiven Dartboards vorhanden. Bitte lege zuerst mindestens ein aktives Dartboard an, bevor du mit der Turnierverwaltung fortfährst.",
+      );
+      return;
+    }
+
+    if (matchDurationMinutes < 1) {
+      setError("Die Spieldauer muss mindestens 1 Minute betragen.");
+      return;
+    }
+
+    try {
+      setGenerating(true);
+      setError(null);
+      setSuccess(null);
+
+      const startIso = buildKnockoutStartIso(
+        koPhaseStartTime,
+        tournament?.startDate,
+      );
+
+      await generateKnockout(tournamentId, {
+        groupCount,
+        playersPerGroup: groupSize,
+        qualifiersPerGroup,
+        startTime: startIso,
+        matchDurationMinutes,
+        breakBetweenMatchesMinutes,
+        playerIds: selectedPlayerIds.length > 0 ? selectedPlayerIds : null,
+        knockoutDrawMode,
+      });
+
+      await reloadTournamentState();
+      setSuccess("Die K.-o.-Phase wurde generiert.");
+    } catch (err) {
+      console.error(err);
+      setError(
+        getApiErrorMessage(
+          err,
+          "Die K.-o.-Phase konnte nicht generiert werden.",
+        ),
+      );
     } finally {
       setGenerating(false);
     }
@@ -406,6 +580,11 @@ export function ManageTournamentPage() {
       }
 
       navigate("/tournaments");
+    } catch (err) {
+      console.error(err);
+      setError(
+        getApiErrorMessage(err, "Das Turnier konnte nicht gelöscht werden."),
+      );
     } finally {
       setDeleting(false);
       setTournamentToDelete(null);
@@ -423,6 +602,10 @@ export function ManageTournamentPage() {
     );
   }
 
+  const locationDisplayName =
+    tournament?.locationName ??
+    locations.find((l) => l.id === tournament?.locationId)?.name;
+
   return (
     <div className="min-h-screen bg-gray-50">
       <Header />
@@ -437,28 +620,43 @@ export function ManageTournamentPage() {
             >
               ← Zurück zu den Turnieren
             </button>
-            <h1 className="text-3xl font-bold tracking-tight text-gray-900">
-              {tournament?.name ?? "Turnier verwalten"}
-            </h1>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-3xl font-bold tracking-tight text-gray-900">
+                {tournament?.name ?? "Turnier verwalten"}
+              </h1>
+              {tournament && (
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${tournamentStatusClasses[tournament.status]}`}
+                >
+                  {tournamentStatusLabels[tournament.status]}
+                </span>
+              )}
+            </div>
             {tournament && (
               <p className="mt-2 text-sm text-gray-600">
                 Start: {formatDate(tournament.startDate)}
+                {locationDisplayName ? ` · 📍 ${locationDisplayName}` : ""}
+                {selectedTConfig
+                  ? ` · ${selectedTConfig.mode === TournamentMode.GroupStageandKnockout ? "Gruppenphase & K.-o." : "Gruppenphase"} (v${selectedTConfig.versionNr})`
+                  : ""}
                 {tournament.description ? ` · ${tournament.description}` : ""}
               </p>
             )}
             {tournament?.code && (
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm text-blue-900">
-                  <span className="text-xs font-medium text-blue-700">Turnier-Code:</span>
+                  <span className="text-xs font-medium text-blue-700">
+                    Turnier-Code:
+                  </span>
                   <span className="font-mono font-bold">{tournament.code}</span>
                   <button
                     type="button"
                     onClick={() => {
                       if (tournament.code) {
-                        navigator.clipboard.writeText(tournament.code);
+                        void navigator.clipboard.writeText(tournament.code);
                       }
                     }}
-                    className="ml-1 text-xs text-blue-600 hover:text-blue-800 underline"
+                    className="ml-1 text-xs text-blue-600 underline hover:text-blue-800"
                   >
                     Code kopieren
                   </button>
@@ -469,10 +667,10 @@ export function ManageTournamentPage() {
                   onClick={() => {
                     if (tournament.code) {
                       const shareUrl = `${window.location.origin}/dashboard?code=${tournament.code}`;
-                      navigator.clipboard.writeText(shareUrl);
+                      void navigator.clipboard.writeText(shareUrl);
                     }
                   }}
-                  className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 transition shadow-sm"
+                  className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50"
                 >
                   🔗 Öffentlichen Dashboard-Link kopieren
                 </button>
@@ -480,14 +678,152 @@ export function ManageTournamentPage() {
                 <button
                   type="button"
                   onClick={() => navigate(`/dashboard?code=${tournament.code}`)}
-                  className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 transition shadow-sm"
+                  className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50"
                 >
                   📊 Im Dashboard öffnen
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setEditingDetails((prev) => !prev)}
+                  className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50"
+                >
+                  {editingDetails ? "✕ Bearbeitung schließen" : "✏️ Turnier bearbeiten"}
+                </button>
+
+                <Link
+                  to={`/tournaments/${tournamentId}/players`}
+                  className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50"
+                >
+                  👥 K.-o.-Qualifikation ({tournament.playerCount})
+                </Link>
               </div>
             )}
           </div>
         </div>
+
+        {/* Inline Edit Tournament & Mode Panel */}
+        {editingDetails && tournament && (
+          <form
+            onSubmit={handleSaveDetails}
+            className="mb-6 rounded-xl border border-gray-200 bg-white p-6 shadow-sm"
+          >
+            <h2 className="text-base font-semibold text-gray-900">
+              Turnierdaten & Modus bearbeiten
+            </h2>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-gray-700">
+                  Turniername
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  disabled={savingDetails}
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700">
+                  Austragungsort
+                </label>
+                <select
+                  value={editLocationId}
+                  onChange={(e) => setEditLocationId(Number(e.target.value))}
+                  disabled={savingDetails}
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                >
+                  {locations.map((loc) => (
+                    <option key={loc.id} value={loc.id}>
+                      {loc.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700">
+                  Startdatum & -zeit
+                </label>
+                <input
+                  type="datetime-local"
+                  value={editStartDateInput}
+                  onChange={(e) => setEditStartDateInput(e.target.value)}
+                  disabled={savingDetails}
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700">
+                  Status
+                </label>
+                <select
+                  value={editStatus}
+                  onChange={(e) =>
+                    setEditStatus(Number(e.target.value) as TournamentStatus)
+                  }
+                  disabled={savingDetails}
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                >
+                  {Object.entries(tournamentStatusLabels).map(([val, label]) => (
+                    <option key={val} value={Number(val)}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700">
+                  Turniermodus
+                </label>
+                <select
+                  value={editMode}
+                  onChange={(e) =>
+                    setEditMode(Number(e.target.value) as TournamentMode)
+                  }
+                  disabled={savingDetails}
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                >
+                  <option value={TournamentMode.GroupStage}>Gruppenphase</option>
+                  <option value={TournamentMode.GroupStageandKnockout}>
+                    Gruppenphase & K.-o.-Phase
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700">
+                  Beschreibung
+                </label>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  disabled={savingDetails}
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900"
+                />
+              </div>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingDetails(false)}
+                disabled={savingDetails}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Abbrechen
+              </button>
+              <button
+                type="submit"
+                disabled={savingDetails}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {savingDetails ? "Speichert..." : "Änderungen speichern"}
+              </button>
+            </div>
+          </form>
+        )}
 
         {(error || success) && (
           <div
@@ -505,8 +841,30 @@ export function ManageTournamentPage() {
           </div>
         )}
 
+        {/* Current generated phase summary */}
+        {tournament && (hasGroups || hasBrackets) && (
+          <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-5 py-3 text-xs text-gray-600 shadow-sm">
+            <span className="font-semibold text-gray-900">Turnierstand:</span>
+            {hasGroups && (
+              <span className="rounded-full bg-blue-50 px-2.5 py-1 font-medium text-blue-700">
+                {tournament.groups.length} Gruppe(n) angelegt
+              </span>
+            )}
+            {hasTiebreakers && (
+              <span className="rounded-full bg-purple-50 px-2.5 py-1 font-medium text-purple-700">
+                Tiebreaker-Spiele vorhanden
+              </span>
+            )}
+            {hasBrackets && (
+              <span className="rounded-full bg-green-50 px-2.5 py-1 font-medium text-green-700">
+                {tournament.brackets.length} K.-o.-Runde(n) generiert
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Missing Prerequisites Warnings (Fall A, B, C) */}
-        {!hasBoards && !hasLocations && (
+        {!hasActiveBoards && !hasLocations && (
           <div className="mb-6 rounded-xl border border-red-300 bg-red-50 p-5 shadow-sm">
             <div className="flex items-start gap-3">
               <span className="text-2xl">⚠️</span>
@@ -515,18 +873,21 @@ export function ManageTournamentPage() {
                   Erforderliche Voraussetzungen fehlen
                 </h3>
                 <p className="text-sm text-red-800">
-                  Es sind noch keine Austragungsorte und keine Dartboards vorhanden. Bitte lege zuerst mindestens einen Austragungsort und mindestens ein Dartboard an, bevor du mit der Turnierverwaltung fortfährst.
+                  Es sind noch keine Austragungsorte und keine aktiven Dartboards
+                  vorhanden. Bitte lege zuerst mindestens einen Austragungsort
+                  und mindestens ein aktives Dartboard an, bevor du mit der
+                  Turnierverwaltung fortfährst.
                 </p>
                 <div className="flex flex-wrap gap-3 pt-1">
                   <Link
                     to="/locations"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-800 transition"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-red-800"
                   >
                     🏢 Austragungsort anlegen →
                   </Link>
                   <Link
                     to="/boards"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-800 transition"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-red-800"
                   >
                     🎯 Dartboard anlegen →
                   </Link>
@@ -536,21 +897,25 @@ export function ManageTournamentPage() {
           </div>
         )}
 
-        {!hasBoards && hasLocations && (
+        {!hasActiveBoards && hasLocations && (
           <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
             <div className="flex items-start gap-3">
               <span className="text-2xl">⚠️</span>
               <div className="flex-1">
                 <h3 className="text-base font-bold text-amber-900">
-                  Keine Dartboards vorhanden
+                  {hasBoards
+                    ? "Keine aktiven Dartboards vorhanden"
+                    : "Keine Dartboards vorhanden"}
                 </h3>
                 <p className="mt-1 text-sm text-amber-800">
-                  Es sind noch keine Dartboards vorhanden. Bitte lege zuerst mindestens ein Dartboard an, bevor du mit der Turnierverwaltung fortfährst.
+                  {hasBoards
+                    ? "Alle vorhandenen Dartboards sind inaktiv. Bitte aktiviere mindestens ein Dartboard, bevor du Gruppen oder K.-o.-Runden generierst."
+                    : "Es sind noch keine Dartboards vorhanden. Bitte lege zuerst mindestens ein Dartboard an, bevor du mit der Turnierverwaltung fortfährst."}
                 </p>
                 <div className="mt-3">
                   <Link
                     to="/boards"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-amber-800 transition"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-amber-800"
                   >
                     🎯 Zur Dartboard-Verwaltung →
                   </Link>
@@ -560,7 +925,7 @@ export function ManageTournamentPage() {
           </div>
         )}
 
-        {hasBoards && !hasLocations && (
+        {hasActiveBoards && !hasLocations && (
           <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
             <div className="flex items-start gap-3">
               <span className="text-2xl">⚠️</span>
@@ -569,12 +934,13 @@ export function ManageTournamentPage() {
                   Keine Austragungsorte vorhanden
                 </h3>
                 <p className="mt-1 text-sm text-amber-800">
-                  Es sind noch keine Austragungsorte vorhanden. Bitte lege zuerst mindestens einen Austragungsort an.
+                  Es sind noch keine Austragungsorte vorhanden. Bitte lege
+                  zuerst mindestens einen Austragungsort an.
                 </p>
                 <div className="mt-3">
                   <Link
                     to="/locations"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-amber-800 transition"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-amber-800"
                   >
                     🏢 Zur Location-Verwaltung →
                   </Link>
@@ -627,7 +993,9 @@ export function ManageTournamentPage() {
                 <div className="flex gap-3">
                   <button
                     type="button"
-                    onClick={() => setSelectedPlayerIds(players.map((p) => p.id))}
+                    onClick={() =>
+                      setSelectedPlayerIds(players.map((p) => p.id))
+                    }
                     className="text-xs font-medium text-blue-600 hover:text-blue-700"
                   >
                     Alle auswählen
@@ -658,11 +1026,11 @@ export function ManageTournamentPage() {
                       />
                       <span className="min-w-0">
                         <span className="block text-sm font-medium text-gray-900">
-                          {player.displayName}
+                          {formatPlayerDisplayName(player)}
                         </span>
                         {player.nickname && (
                           <span className="block text-xs text-gray-500">
-                            {player.nickname}
+                            @{player.nickname}
                           </span>
                         )}
                       </span>
@@ -762,7 +1130,10 @@ export function ManageTournamentPage() {
                                 className="flex items-center justify-between rounded-md bg-gray-50 px-2.5 py-1.5 text-xs transition hover:bg-gray-100"
                               >
                                 <span className="truncate font-medium text-gray-900">
-                                  {p?.displayName ?? `Spieler ${playerId}`}
+                                  {formatPlayerDisplayName(
+                                    p,
+                                    `Spieler ${playerId}`,
+                                  )}
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <select
@@ -787,7 +1158,9 @@ export function ManageTournamentPage() {
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      handleRemovePlayerFromManualGroup(playerId)
+                                      handleRemovePlayerFromManualGroup(
+                                        playerId,
+                                      )
                                     }
                                     className="rounded p-0.5 text-gray-400 hover:text-red-600"
                                     title="Aus Gruppe entfernen"
@@ -816,19 +1189,19 @@ export function ManageTournamentPage() {
                   </p>
                 </div>
 
-                <div className="divide-y divide-gray-100 max-h-96 overflow-y-auto">
+                <div className="max-h-96 divide-y divide-gray-100 overflow-y-auto">
                   {unassignedPlayers.map((player) => (
                     <div
                       key={player.id}
-                      className="flex items-center justify-between px-6 py-2.5 sm:px-8 hover:bg-gray-50"
+                      className="flex items-center justify-between px-6 py-2.5 hover:bg-gray-50 sm:px-8"
                     >
                       <div className="min-w-0">
                         <span className="block text-sm font-medium text-gray-900">
-                          {player.displayName}
+                          {formatPlayerDisplayName(player)}
                         </span>
                         {player.nickname && (
                           <span className="block text-xs text-gray-500">
-                            {player.nickname}
+                            @{player.nickname}
                           </span>
                         )}
                       </div>
@@ -858,7 +1231,7 @@ export function ManageTournamentPage() {
                   ))}
 
                   {unassignedPlayers.length === 0 && (
-                    <div className="px-8 py-8 text-center text-xs text-green-600 font-medium">
+                    <div className="px-8 py-8 text-center text-xs font-medium text-green-600">
                       ✓ Alle ausgewählten Spieler sind einer Gruppe zugeordnet.
                     </div>
                   )}
@@ -905,7 +1278,8 @@ export function ManageTournamentPage() {
                       className="mt-2 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
                     />
                     <p className="mt-2 text-xs text-gray-500">
-                      Maximal {groupSize} Spieler pro Gruppe. Die Verteilung erfolgt ausgeglichen.
+                      Maximal {groupSize} Spieler pro Gruppe. Die Verteilung
+                      erfolgt ausgeglichen.
                     </p>
                   </div>
                 )}
@@ -922,6 +1296,7 @@ export function ManageTournamentPage() {
                     id="breakBetweenMatchesMinutes"
                     type="number"
                     min={0}
+                    max={120}
                     value={breakBetweenMatchesMinutes}
                     onChange={(event) =>
                       setBreakBetweenMatchesMinutes(
@@ -943,11 +1318,12 @@ export function ManageTournamentPage() {
                   <input
                     id="matchDuration"
                     type="number"
-                    min={0}
+                    min={1}
+                    max={240}
                     value={matchDurationMinutes}
                     onChange={(event) =>
                       setMatchDurationMinutes(
-                        Math.max(0, Number(event.target.value) || 0),
+                        Math.max(1, Number(event.target.value) || 1),
                       )
                     }
                     className="mt-2 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
@@ -959,6 +1335,7 @@ export function ManageTournamentPage() {
                     <div className="rounded-lg border border-blue-100 bg-blue-50 p-4">
                       <p className="text-xs font-medium uppercase tracking-wide text-blue-700">
                         Aktuelle Konfiguration
+                        {selectedTConfig ? ` (v${selectedTConfig.versionNr})` : ""}
                       </p>
                       <dl className="mt-3 space-y-2 text-sm">
                         <div className="flex justify-between gap-4">
@@ -974,7 +1351,9 @@ export function ManageTournamentPage() {
                           </dd>
                         </div>
                         <div className="flex justify-between gap-4">
-                          <dt className="text-gray-600">Weiterkommer / Gruppe</dt>
+                          <dt className="text-gray-600">
+                            Weiterkommer / Gruppe
+                          </dt>
                           <dd className="font-medium text-gray-900">
                             {qualifiersPerGroup}
                           </dd>
@@ -984,7 +1363,12 @@ export function ManageTournamentPage() {
 
                     <button
                       type="button"
-                      disabled={generating || selectedPlayers < 2 || !hasBoards || !hasLocations}
+                      disabled={
+                        generating ||
+                        selectedPlayers < 2 ||
+                        !hasActiveBoards ||
+                        !hasLocations
+                      }
                       onClick={() => void handleGenerate()}
                       className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:cursor-not-allowed disabled:opacity-60"
                     >
@@ -1033,7 +1417,7 @@ export function ManageTournamentPage() {
                         generating ||
                         manualGroups.length === 0 ||
                         manualGroups.some((g) => g.playerIds.length < 2) ||
-                        !hasBoards ||
+                        !hasActiveBoards ||
                         !hasLocations
                       }
                       onClick={() => void handleSaveManual()}
@@ -1075,7 +1459,7 @@ export function ManageTournamentPage() {
                     htmlFor="koPhaseStartTime"
                     className="block text-sm font-medium text-gray-900"
                   >
-                    Startzeit der KO-Phase
+                    Startzeit der KO-Phase (optional)
                   </label>
                   <input
                     id="koPhaseStartTime"
@@ -1112,27 +1496,25 @@ export function ManageTournamentPage() {
                       🏆 Beste gegen schlechteste Platzierung
                     </option>
                   </select>
-                  <p className="mt-1.5 text-xs text-gray-500 leading-relaxed">
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-500">
                     {knockoutDrawMode === KnockoutDrawMode.RankedSeeding
                       ? "Setzliste nach Gruppenplatzierung, Siegen & Leg-Differenz. Top-Spieler treffen erst im Finale aufeinander; Freilose für Top-Seeds."
                       : "Qualifizierte Spieler werden zufällig im K.-o.-Baum gegeneinander gelost."}
                   </p>
                 </div>
 
-                {knockoutPrepared &&
-                  selectedTConfig?.mode ===
-                    TournamentMode.GroupStageandKnockout && (
-                    <button
-                      type="button"
-                      disabled={generating || knockoutGenerated || !hasBoards}
-                      onClick={() => void handleGenerateKnockout()}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-800 shadow-sm transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {knockoutGenerated
-                        ? "K.-o.-Phase bereits generiert"
-                        : "KO-Phase generieren"}
-                    </button>
-                  )}
+                {knockoutPrepared && (
+                  <button
+                    type="button"
+                    disabled={generating || !hasActiveBoards || !hasGroups}
+                    onClick={() => void handleGenerateKnockout()}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-800 shadow-sm transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {hasBrackets
+                      ? "KO-Phase neu generieren"
+                      : "KO-Phase generieren"}
+                  </button>
+                )}
               </div>
             </section>
 

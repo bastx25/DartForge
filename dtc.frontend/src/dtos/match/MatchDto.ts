@@ -4,15 +4,16 @@ import { matchParticipantDtoSchema } from "../matchParticipant/MatchParticipantD
 
 export const matchDtoSchema = z.object({
   id: z.number(),
-  braketId: z.number(),
-  groupId: z.number().int().nullable(),
   boardId: z.number().int().nullable(),
+  boardLabel: z.string().nullable().optional(),
+  bracketId: z.number().int().nullable(),
+  groupId: z.number().int().nullable(),
   status: z.enum(MatchStatus),
   plannedStart: z.iso.datetime({ offset: true }).nullable(),
   plannedEnd: z.iso.datetime({ offset: true }).nullable(),
   actualStart: z.iso.datetime({ offset: true }).nullable(),
   actualEnd: z.iso.datetime({ offset: true }).nullable(),
-  participants: z.array(matchParticipantDtoSchema).nullable(),
+  participants: z.array(matchParticipantDtoSchema),
 });
 
 export type MatchDto = z.infer<typeof matchDtoSchema>;

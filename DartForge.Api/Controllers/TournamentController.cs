@@ -1,5 +1,8 @@
 using System.Security.Claims;
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.Groups;
+using DartForge.Contracts.MatchMaker;
+using DartForge.Contracts.TournamentPlayers;
 using DartForge.Contracts.Tournaments;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -101,5 +104,147 @@ public class TournamentController : ControllerBase
         }
 
         return NoContent();
+    }
+
+    [HttpGet("{id:int}/players")]
+    public async Task<ActionResult<IEnumerable<TournamentPlayerDto>>> GetPlayers(
+        [FromRoute] int id,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetCurrentOwnerId();
+        var players = await _tournamentService.GetPlayersAsync(id, userId, cancellationToken);
+        if (players is null)
+        {
+            return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
+        }
+
+        return Ok(players);
+    }
+
+    [HttpGet("{id:int}/groups")]
+    public async Task<ActionResult<IEnumerable<GroupDto>>> GetGroups(
+        [FromRoute] int id,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetCurrentOwnerId();
+        var groups = await _tournamentService.GetGroupsAsync(id, userId, cancellationToken);
+        if (groups is null)
+        {
+            return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
+        }
+
+        return Ok(groups);
+    }
+
+    [HttpGet("{id:int}/configs")]
+    public async Task<ActionResult<IEnumerable<TournamentConfigDto>>> GetConfigs(
+        [FromRoute] int id,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetCurrentOwnerId();
+        var configs = await _tournamentService.GetConfigsAsync(id, userId, cancellationToken);
+        if (configs is null)
+        {
+            return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
+        }
+
+        return Ok(configs);
+    }
+
+    [HttpPost("{id:int}/configs")]
+    public async Task<ActionResult<TournamentConfigDto>> AddConfig(
+        [FromRoute] int id,
+        [FromBody] CreateTournamentConfigDto dto,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetCurrentOwnerId();
+        var created = await _tournamentService.AddConfigAsync(id, dto, userId, cancellationToken);
+        if (created is null)
+        {
+            return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
+        }
+
+        return Ok(created);
+    }
+
+    [HttpPost("{id:int}/generate-groups")]
+    public async Task<IActionResult> GenerateGroups(
+        [FromRoute] int id,
+        [FromBody] GenerateGroupsDto dto,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetCurrentOwnerId();
+        try
+        {
+            var found = await _tournamentService.GenerateGroupsAsync(id, dto, userId, cancellationToken);
+            if (!found)
+            {
+                return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
+            }
+
+            return NoContent();
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("{id:int}/manual-groups")]
+    public async Task<IActionResult> SaveManualGroups(
+        [FromRoute] int id,
+        [FromBody] ManualGroupSetupDto dto,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetCurrentOwnerId();
+        try
+        {
+            var found = await _tournamentService.SaveManualGroupsAsync(id, dto, userId, cancellationToken);
+            if (!found)
+            {
+                return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
+            }
+
+            return NoContent();
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("{id:int}/generate-knockout")]
+    public async Task<IActionResult> GenerateKnockout(
+        [FromRoute] int id,
+        [FromBody] GenerateGroupsDto dto,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = GetCurrentOwnerId();
+        try
+        {
+            var found = await _tournamentService.GenerateKnockoutAsync(id, dto, userId, cancellationToken);
+            if (!found)
+            {
+                return NotFound(new { message = "Turnier nicht gefunden oder Zugriff verweigert." });
+            }
+
+            return NoContent();
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 }

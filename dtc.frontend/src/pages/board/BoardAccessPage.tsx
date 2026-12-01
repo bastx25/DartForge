@@ -6,8 +6,9 @@ import {
   getBoardForAccess,
   getBoardMatches,
   startBoardMatch,
-  type BoardMatchDto,
 } from "../../services/boardAccessService";
+import type { BoardMatchDto } from "../../dtos/board/BoardMatchDto";
+import { getApiErrorMessage } from "../../utils/apiError";
 
 import Header from "../../components/Header";
 import { BoardAccessMatch } from "./BoardAccessMatch";
@@ -114,14 +115,21 @@ export function BoardAccessPage() {
           second: String(updated.participants[1]?.score ?? 0),
         },
       }));
-    } catch {
-      setError("Das Spiel konnte nicht gestartet werden.");
+    } catch (err) {
+      setError(
+        getApiErrorMessage(err, "Das Spiel konnte nicht gestartet werden."),
+      );
     } finally {
       setBusyMatchId(null);
     }
   };
 
   const handleFinish = async (match: BoardMatchDto) => {
+    if (match.participants.length !== 2) {
+      setError("Für dieses Match müssen genau zwei Teilnehmer festgelegt sein.");
+      return;
+    }
+
     const draft = scoreDrafts[match.matchId] ?? { first: "", second: "" };
     const first = Number(draft.first);
     const second = Number(draft.second);
@@ -156,7 +164,12 @@ export function BoardAccessPage() {
       setSelectedMatchId(null);
     } catch (requestError) {
       console.error(requestError);
-      setError("Das Ergebnis konnte nicht gespeichert werden.");
+      setError(
+        getApiErrorMessage(
+          requestError,
+          "Das Ergebnis konnte nicht gespeichert werden.",
+        ),
+      );
     } finally {
       setBusyMatchId(null);
     }
@@ -249,7 +262,7 @@ export function BoardAccessPage() {
 
                 return (
                   <BoardAccessMatch
-                    key={index}
+                    key={match.matchId}
                     match={match}
                     index={index}
                     busyMatchId={busyMatchId}

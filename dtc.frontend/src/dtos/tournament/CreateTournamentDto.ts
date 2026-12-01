@@ -1,13 +1,18 @@
 import z from "zod";
 import { TournamentStatus } from "../../enums/TournamentStatus";
-import { TournamentMode } from "../../enums/TournamentMode";
+import { createTournamentConfigDtoSchema } from "../tournamentConfig/CreateTournamentConfigDto";
 
 export const createTournamentDtoSchema = z.object({
-  name: z.string().min(1).max(100),
+  locationId: z.number().int().min(1, "Bitte einen Austragungsort auswählen."),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Bitte einen Turniernamen eingeben.")
+    .max(100, "Der Turniername darf maximal 100 Zeichen lang sein."),
   description: z.string().max(1000).nullable(),
-  mode: z.enum(TournamentMode),
   status: z.enum(TournamentStatus),
-  startDate: z.string(),
+  startDate: z.string().min(1, "Bitte ein Startdatum und eine Startzeit auswählen."),
+  config: createTournamentConfigDtoSchema.optional(),
 });
 
 export type CreateTournamentDto = z.infer<typeof createTournamentDtoSchema>;

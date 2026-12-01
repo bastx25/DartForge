@@ -1,4 +1,5 @@
 import type { PlayerDto } from "../../dtos/player/PlayerDto";
+import { formatPlayerDisplayName } from "../../utils/formatPlayerName";
 
 interface PlayerDetailsProps {
   player: PlayerDto | null;
@@ -15,7 +16,7 @@ export function PlayerDetails({ player }: PlayerDetailsProps) {
             </p>
 
             <h2 className="text-xl font-semibold text-gray-900">
-              {player.displayName}
+              {formatPlayerDisplayName(player)}
             </h2>
 
             {player.nickname && (

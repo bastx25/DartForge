@@ -7,6 +7,7 @@ import {
 } from "../services/boardService";
 import type { BoardDto } from "../dtos/board/BoardDto";
 import type { CreateBoardDto } from "../dtos/board/CreateBoardDto";
+import { getApiErrorMessage } from "../utils/apiError";
 
 export function useBoards() {
   const [boards, setBoards] = useState<BoardDto[]>([]);
@@ -67,7 +68,10 @@ export function useBoards() {
       setBoardToDelete(null);
     } catch (error) {
       console.error("Fehler beim Löschen des Boards:", error);
-      setError("Die Boards konnte nicht gelöscht werden. ");
+      setError(
+        getApiErrorMessage(error, "Das Board konnte nicht gelöscht werden."),
+      );
+      setBoardToDelete(null);
     } finally {
       setDeleting(false);
     }

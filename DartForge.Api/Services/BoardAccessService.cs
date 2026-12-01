@@ -44,7 +44,12 @@ public class BoardAccessService : IBoardAccessService
 
     public async Task<BoardDto?> GetBoardAsync(int boardId, CancellationToken cancellationToken = default)
     {
-        var board = await _uow.Repository<Board>().GetByKeyAsync(cancellationToken, boardId);
+        var board = await _uow.Repository<Board>().GetByKeyAsync(
+            include: q => q.Include(b => b.Location),
+            asNoTracking: true,
+            splitQuery: false,
+            cancellationToken: cancellationToken,
+            boardId);
         if (board is null || !board.IsActive)
         {
             return null;
@@ -63,28 +68,21 @@ public class BoardAccessService : IBoardAccessService
 
         var matches = await _uow.Repository<Match>().GetAllAsync(
             include: q => q
+                .Include(m => m.Bracket)
+                    .ThenInclude(b => b!.Tournament)
+                .Include(m => m.Group)
+                    .ThenInclude(g => g!.Tournament)
                 .Include(m => m.Participants)
                     .ThenInclude(p => p.TournamentPlayer)
                         .ThenInclude(tp => tp.Player),
             predicate: m => m.BoardId == boardId,
-            sortBy: nameof(Match.PlannedStart),
             splitQuery: true,
             cancellationToken: cancellationToken);
 
         return matches
             .OrderBy(m => m.PlannedStart)
             .ThenBy(m => m.Id)
-            .Select(m => new BoardMatchDto
-            {
-                MatchId = m.Id,
-                PlannedStart = m.PlannedStart,
-                ActualStart = m.ActualStart,
-                Status = m.Status,
-                Participants = m.Participants
-                    .OrderBy(p => p.Id)
-                    .Select(p => p.AdaptTraced<MatchParticipantDto>(_mapper))
-                    .ToList()
-            })
+            .Select(m => m.AdaptTraced<BoardMatchDto>(_mapper))
             .ToList();
     }
 
@@ -94,6 +92,8 @@ public class BoardAccessService : IBoardAccessService
             include: q => q
                 .Include(m => m.Bracket)
                     .ThenInclude(r => r!.Tournament)
+                .Include(m => m.Group)
+                    .ThenInclude(g => g!.Tournament)
                 .Include(m => m.Participants)
                     .ThenInclude(p => p.TournamentPlayer)
                         .ThenInclude(tp => tp.Player),
@@ -135,6 +135,8 @@ public class BoardAccessService : IBoardAccessService
             include: q => q
                 .Include(m => m.Bracket)
                     .ThenInclude(r => r!.Tournament)
+                .Include(m => m.Group)
+                    .ThenInclude(g => g!.Tournament)
                 .Include(m => m.Participants)
                     .ThenInclude(p => p.TournamentPlayer)
                         .ThenInclude(tp => tp.Player),
