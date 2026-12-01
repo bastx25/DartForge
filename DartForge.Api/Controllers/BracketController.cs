@@ -1,11 +1,8 @@
-﻿using DartForge.Api.Infrastructure;
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.Brackets;
+using DartForge.Contracts.Matches;
 using DartForge.EF.Models;
-using DTC.Api.Dtos.Bracket;
-using DTC.Api.Dtos.Match;
-using DTC.Api.Interfaces;
-using DTC.Api.Models;
-using DTC.Api.Services;
 using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

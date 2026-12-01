@@ -39,12 +39,12 @@ namespace DartForge.Api.Services
                 .AnyAsync(g => g.Id == groupId && g.Tournament.OwnerId == ownerId);
         }
 
-        public async Task<bool> HasBracketAccessAsync(int braketId, string ownerId)
+        public async Task<bool> HasBracketAccessAsync(int bracketId, string ownerId)
         {
             if (string.IsNullOrWhiteSpace(ownerId)) return false;
 
             return await _context.Brackets
-                .AnyAsync(b => b.Id == braketId && b.Tournament.OwnerId == ownerId);
+                .AnyAsync(b => b.Id == bracketId && b.Tournament.OwnerId == ownerId);
         }
 
         public async Task<bool> HasMatchAccessAsync(int matchId, string ownerId)

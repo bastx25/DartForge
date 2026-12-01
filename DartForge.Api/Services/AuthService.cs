@@ -3,10 +3,9 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.Auth;
+using DartForge.EF.DAL;
 using DartForge.EF.Models;
-using DTC.Api.Data;
-using DTC.Api.Dtos.Auth;
-using DTC.Api.Models;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -16,12 +15,12 @@ namespace DartForge.Api.Services
     public class AuthService : IAuthService
     {
         private readonly UserManager<ApplicationUser> _userManager;
-        private readonly DartDbContext _context;
+        private readonly DFDbContext _context;
         private readonly IConfiguration _config;
 
         public AuthService(
             UserManager<ApplicationUser> userManager,
-            DartDbContext context,
+            DFDbContext context,
             IConfiguration config)
         {
             _userManager = userManager;
@@ -101,7 +100,7 @@ namespace DartForge.Api.Services
             }
 
             var refreshToken = await _context.RefreshTokens
-                .Include(r => r.User)
+                .Include(r => r.Owner)
                 .FirstOrDefaultAsync(r => r.Token == token);
 
             if (refreshToken == null)
@@ -131,7 +130,7 @@ namespace DartForge.Api.Services
                 throw new UnauthorizedAccessException("Der Refresh Token ist abgelaufen. Bitte erneut anmelden.");
             }
 
-            var user = refreshToken.User;
+            var user = refreshToken.Owner;
 
             // Rotate refresh token
             var newRefreshToken = GenerateAndSaveRefreshToken(user, ipAddress);

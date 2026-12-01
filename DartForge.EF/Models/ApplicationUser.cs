@@ -1,4 +1,3 @@
-using DTC.Api.Models;
 using Microsoft.AspNetCore.Identity;
 
 namespace DartForge.EF.Models

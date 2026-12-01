@@ -1,11 +1,9 @@
-﻿using DartForge.Api.Infrastructure;
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
-using DTC.Api.Dtos.Match;
-using DTC.Api.Dtos.Public;
-using DTC.Api.Dtos.Tournament;
-using DTC.Api.Interfaces;
-using DTC.Api.Models;
-using DTC.Api.Services;
+using DartForge.Contracts.Matches;
+using DartForge.Contracts.Public;
+using DartForge.Contracts.Tournaments;
+using DartForge.EF.Models;
 using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -88,14 +86,14 @@ public class PublicTournamentController : ControllerBase
         return Ok(matches.AdaptTraced<List<MatchDto>>(_mapper));
     }
 
-    [HttpGet("{code}/brakets/{braketId:int}/matches")]
+    [HttpGet("{code}/brackets/{bracketId:int}/matches")]
     public async Task<ActionResult<IEnumerable<MatchDto>>> GetBracketMatches(
         [FromRoute] string code,
-        [FromRoute] int braketId,
+        [FromRoute] int bracketId,
         CancellationToken cancellationToken = default)
     {
         var tournament = await _publicTournamentService.GetTournamentByCodeAsync(code);
-        if (tournament is null || !tournament.Brackets.Any(b => b.Id == braketId))
+        if (tournament is null || !tournament.Brackets.Any(b => b.Id == bracketId))
         {
             return NotFound(new { message = "Bracket oder Turnier nicht gefunden." });
         }
@@ -106,7 +104,7 @@ public class PublicTournamentController : ControllerBase
                 .Include(m => m.Participants)
                     .ThenInclude(p => p.TournamentPlayer)
                         .ThenInclude(tp => tp.Player),
-            predicate: m => m.BracketId == braketId,
+            predicate: m => m.BracketId == bracketId,
             splitQuery: true,
             cancellationToken: cancellationToken);
 

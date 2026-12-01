@@ -1,0 +1,98 @@
+using DartForge.Contracts.Boards;
+using DartForge.Contracts.Brackets;
+using DartForge.Contracts.Groups;
+using DartForge.Contracts.Locations;
+using DartForge.Contracts.Matches;
+using DartForge.Contracts.MatchParticipants;
+using DartForge.Contracts.Players;
+using DartForge.Contracts.Public;
+using DartForge.Contracts.Tournaments;
+using DartForge.EF.Models;
+using Mapster;
+
+namespace DartForge.Api.Infrastructure;
+
+public sealed class MappingConfig : IRegister
+{
+    public void Register(TypeAdapterConfig config)
+    {
+        config.NewConfig<Board, BoardDto>()
+            .Map(dest => dest.LocationName, src => src.Location != null ? src.Location.Name : null);
+
+        config.NewConfig<Board, PublicBoardDto>()
+            .Map(dest => dest.LocationName, src => src.Location != null ? src.Location.Name : null);
+
+        config.NewConfig<CreateBoardDto, Board>();
+        config.NewConfig<UpdateBoardDto, Board>();
+
+        config.NewConfig<Bracket, BracketDto>();
+        config.NewConfig<CreateBracketDto, Bracket>();
+        config.NewConfig<UpdateBracketDto, Bracket>();
+
+        config.NewConfig<Group, GroupDto>();
+
+        config.NewConfig<Location, LocationDto>();
+        config.NewConfig<CreateLocationDto, Location>();
+        config.NewConfig<UpdateLocationDto, Location>();
+
+        config.NewConfig<MatchParticipant, MatchParticipantDto>()
+            .Map(dest => dest.PlayerId,
+                src => src.TournamentPlayer != null ? src.TournamentPlayer.PlayerId : 0)
+            .Map(dest => dest.PlayerName,
+                src => FormatPlayerName(src.TournamentPlayer != null ? src.TournamentPlayer.Player : null));
+
+        config.NewConfig<CreateMatchParticipantDto, MatchParticipant>();
+        config.NewConfig<UpdateMatchParticipantDto, MatchParticipant>();
+
+        config.NewConfig<Match, MatchDto>()
+            .Map(dest => dest.BoardLabel, src => src.Board != null ? src.Board.Label : null);
+
+        config.NewConfig<Match, BoardMatchDto>()
+            .Map(dest => dest.MatchId, src => src.Id);
+
+        config.NewConfig<CreateMatchDto, Match>();
+        config.NewConfig<UpdateMatchDto, Match>();
+
+        config.NewConfig<Player, PlayerDto>();
+        config.NewConfig<CreatePlayerDto, Player>();
+        config.NewConfig<UpdatePlayerDto, Player>();
+
+        config.NewConfig<TournamentConfig, TournamentConfigDto>();
+        config.NewConfig<CreateTournamentConfigDto, TournamentConfig>();
+        config.NewConfig<UpdateTournamentConfigDto, TournamentConfig>();
+
+        config.NewConfig<Tournament, TournamentDto>()
+            .Map(dest => dest.LocationId, src => src.Locationid)
+            .Map(dest => dest.Config,
+                src => src.Configurations.OrderByDescending(c => c.VersionNr).FirstOrDefault());
+
+        config.NewConfig<CreateTournamentDto, Tournament>()
+            .Map(dest => dest.Locationid, src => src.LocationId);
+
+        config.NewConfig<UpdateTournamentDto, Tournament>()
+            .Map(dest => dest.Locationid, src => src.LocationId);
+
+        config.NewConfig<Tournament, PublicTournamentDto>()
+            .Map(dest => dest.Config,
+                src => src.Configurations.OrderByDescending(c => c.VersionNr).FirstOrDefault())
+            .Map(dest => dest.Groups,
+                src => src.Groups.OrderBy(g => g.Sequence).ToList())
+            .Map(dest => dest.Brackets,
+                src => src.Brackets.OrderByDescending(b => b.Sequence).ToList());
+    }
+
+    private static string FormatPlayerName(Player? player)
+    {
+        if (player is null)
+        {
+            return string.Empty;
+        }
+
+        if (!string.IsNullOrWhiteSpace(player.Nickname))
+        {
+            return player.Nickname;
+        }
+
+        return $"{player.FirstName} {player.LastName}".Trim();
+    }
+}

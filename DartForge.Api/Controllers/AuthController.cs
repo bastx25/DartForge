@@ -1,6 +1,5 @@
-﻿using DartForge.Api.Interfaces;
-using DTC.Api.Dtos.Auth;
-using DTC.Api.Interfaces;
+using DartForge.Api.Interfaces;
+using DartForge.Contracts.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;

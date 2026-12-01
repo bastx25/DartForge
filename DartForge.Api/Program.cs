@@ -20,9 +20,12 @@ builder.Services.AddControllers().AddNewtonsoftJson(options =>
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-builder.Services.AddDbContext<DFDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection"))
-);
+builder.Services.AddDbContextFactory<DFDbContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")),
+    ServiceLifetime.Scoped);
+
+builder.Services.AddScoped(sp =>
+    sp.GetRequiredService<IDbContextFactory<DFDbContext>>().CreateDbContext());
 
 // ASP.NET Core Identity
 builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
@@ -86,6 +89,9 @@ builder.Services.AddScoped<ITournamentCodeGenerator, TournamentCodeGenerator>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ITournamentAuthorizationService, TournamentAuthorizationService>();
 builder.Services.AddScoped<IPublicTournamentService, PublicTournamentService>();
+var mapsterConfig = TypeAdapterConfig.GlobalSettings;
+mapsterConfig.Scan(typeof(MappingConfig).Assembly);
+builder.Services.AddSingleton(mapsterConfig);
 builder.Services.AddMapster(); // Registriert TypeAdapterConfig & IMapper
 builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
 builder.Services.AddScoped(typeof(ICrudService<,>), typeof(CrudService<,>));

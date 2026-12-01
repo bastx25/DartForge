@@ -16,7 +16,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\DartForge.Contracts\DartForge.Contracts.csproj" />
     <ProjectReference Include="..\DartForge.EF\DartForge.EF.csproj" />
+    <ProjectReference Include="..\DartForge.Shared\DartForge.Shared.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,38 +1,21 @@
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.MatchMaker;
 using DartForge.EF.DAL;
 using DartForge.EF.Models;
-using DTC.Api.Models;
+using DartForge.Shared.Enums;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using System.Collections.Frozen;
-using System.Runtime.InteropServices.ObjectiveC;
-using System.Security.Principal;
 
 namespace DartForge.Api.Services
 {
     public class MatchMakerService : IMatchMakerService
     {
         private readonly DFDbContext _context;
-        private readonly ITournamentPlayerRepository _tournamentPlayerRepo;
-        private readonly IMatchRepository _matchRepo;
-        private readonly IGroupRepository _groupRepo;
         private readonly Random _random = Random.Shared;
-
-        private readonly IBracketRepository _braketRepo;
         private readonly IBoardService _boardService;
 
-        public MatchMakerService(DartDbContext context,
-            ITournamentPlayerRepository tournamentPlayerRepository,
-            IMatchRepository matchRepository,
-            IGroupRepository groupRepository,
-            IBracketRepository braketRepository,
-            IBoardService boardService)
+        public MatchMakerService(DFDbContext context, IBoardService boardService)
         {
             _context = context;
-            _tournamentPlayerRepo = tournamentPlayerRepository;
-            _matchRepo = matchRepository;
-            _groupRepo = groupRepository;
-            _braketRepo = braketRepository;
             _boardService = boardService;
         }
 
@@ -40,10 +23,10 @@ namespace DartForge.Api.Services
         {
             ArgumentNullException.ThrowIfNull(options);
 
-            await _groupRepo.DeleteAllTournamentGroups(tournamentId);
-            await _braketRepo.DeleteAllTournamentBracketsAsync(tournamentId);
+            await DeleteAllTournamentGroupsAsync(tournamentId);
+            await DeleteAllTournamentBracketsAsync(tournamentId);
 
-            await _tournamentPlayerRepo.SetTournamentPlayers(tournamentId, options.PlayerIds, options);
+            await SetTournamentPlayersAsync(tournamentId, options.PlayerIds);
 
             var tournament = await _context.Tournaments
                 .Include(t => t.TournamentPlayers)
@@ -116,19 +99,20 @@ namespace DartForge.Api.Services
                 });
             }
 
-            //distríbute shuffled players into groups e.g. 5 Player 2 groups : Group A: 3 Players; GroupB : 2 Players
+            //distribute shuffled players into groups e.g. 5 Player 2 groups : Group A: 3 Players; GroupB : 2 Players
             for (var index = 0; index < shuffledPlayers.Count; index++)
             {
                 var group = groups[index % groups.Count];
-                group.GroupPlayers.Add(new GroupPlayer
-                {
-                    TournamentPlayerId = shuffledPlayers[index].Id
-                });
+                group.TournamentPlayers.Add(shuffledPlayers[index]);
             }
 
+            var latestConfig = tournament.Configurations
+                .OrderByDescending(c => c.VersionNr)
+                .FirstOrDefault();
+
             var startTime = options.StartTime ?? tournament.StartDate;
-            var matchDuration = options.MatchDurationMinutes ?? tournament.Configurations.First().MatchDurationMinutes;
-            var breakMinutes = options.BreakBetweenMatchesMinutes ?? tournament.Configurations.First().BreakBetweenMatchesMinutes;
+            var matchDuration = options.MatchDurationMinutes ?? latestConfig?.MatchDurationMinutes ?? 30;
+            var breakMinutes = options.BreakBetweenMatchesMinutes ?? latestConfig?.BreakBetweenMatchesMinutes ?? 5;
 
             ValidateSchedule(startTime, matchDuration, breakMinutes);
 
@@ -168,24 +152,14 @@ namespace DartForge.Api.Services
             if (groupNames.Count != groupNames.Distinct(StringComparer.OrdinalIgnoreCase).Count())
                 throw new InvalidOperationException("Die Gruppennamen müssen innerhalb des Turniers eindeutig sein.");
 
-            await _groupRepo.DeleteAllTournamentGroups(tournamentId);
-            await _braketRepo.DeleteAllTournamentBracketsAsync(tournamentId);
+            await DeleteAllTournamentGroupsAsync(tournamentId);
+            await DeleteAllTournamentBracketsAsync(tournamentId);
 
-            var genOptions = new GenerateGroupsDto
-            {
-                StartTime = dto.StartTime,
-                MatchDurationMinutes = dto.MatchDurationMinutes,
-                BreakBetweenMatchesMinutes = dto.BreakBetweenMatchesMinutes,
-                GroupCount = dto.Groups.Count,
-                QualifiersPerGroup = dto.Groups.Max(g => g.QualifiersCount),
-                PlayerIds = allPlayerIds
-            };
-
-            await _tournamentPlayerRepo.SetTournamentPlayers(tournamentId, allPlayerIds, genOptions);
+            await SetTournamentPlayersAsync(tournamentId, allPlayerIds);
 
             var tournament = await _context.Tournaments
                 .Include(t => t.TournamentPlayers)
-                .Include(t => t.Config)
+                .Include(t => t.Configurations)
                 .FirstOrDefaultAsync(t => t.Id == tournamentId);
 
             if (tournament == null)
@@ -210,32 +184,33 @@ namespace DartForge.Api.Services
                 {
                     if (tournamentPlayersMap.TryGetValue(playerId, out var tp))
                     {
-                        group.GroupPlayers.Add(new GroupPlayer
-                        {
-                            TournamentPlayerId = tp.Id
-                        });
+                        group.TournamentPlayers.Add(tp);
                     }
                 }
 
                 groups.Add(group);
             }
 
+            var latestConfig = tournament.Configurations
+                .OrderByDescending(c => c.VersionNr)
+                .FirstOrDefault();
+
             var startTime = dto.StartTime ?? tournament.StartDate;
-            var matchDuration = dto.MatchDurationMinutes ?? tournament.Config?.MatchDurationMinutes ?? 30;
-            var breakMinutes = dto.BreakBetweenMatchesMinutes ?? tournament.Config?.BreakBetweenMatchesMinutes ?? 5;
+            var matchDuration = dto.MatchDurationMinutes ?? latestConfig?.MatchDurationMinutes ?? 30;
+            var breakMinutes = dto.BreakBetweenMatchesMinutes ?? latestConfig?.BreakBetweenMatchesMinutes ?? 5;
 
             ValidateSchedule(startTime, matchDuration, breakMinutes);
 
             await ScheduleGroupMatches(groups);
             await _boardService.SetBoards(groups, startTime, matchDuration, breakMinutes, tournament.OwnerId);
 
-            if (tournament.Config != null)
+            if (latestConfig != null)
             {
-                tournament.Config.GroupCount = groups.Count;
-                tournament.Config.QualifiersPerGroup = groups.Max(g => g.QualifiersPerGroup);
-                tournament.Config.MatchDurationMinutes = matchDuration;
-                tournament.Config.BreakBetweenMatchesMinutes = breakMinutes;
-                tournament.Config.KnockoutDrawMode = dto.KnockoutDrawMode;
+                latestConfig.GroupCount = groups.Count;
+                latestConfig.QualifiersPerGroup = groups.Max(g => g.QualifiersPerGroup);
+                latestConfig.MatchDurationMinutes = matchDuration;
+                latestConfig.BreakBetweenMatchesMinutes = breakMinutes;
+                latestConfig.KnockoutDrawMode = dto.KnockoutDrawMode;
             }
 
             await _context.Groups.AddRangeAsync(groups);
@@ -248,8 +223,8 @@ namespace DartForge.Api.Services
 
             foreach (var group in groups)
             {
-                var players = group.GroupPlayers
-                    .Select(gp => gp.TournamentPlayerId)
+                var players = group.TournamentPlayers
+                    .Select(gp => gp.Id)
                     .ToList();
 
                 var candidates = CreateBracketRobinCandidates(group, players);
@@ -315,7 +290,7 @@ namespace DartForge.Api.Services
 
         private async Task CreateKnockoutBrackets(int tournamentId, GenerateGroupsDto options, List<TournamentPlayer> qualifiedPlayers)
         {
-            await _braketRepo.DeleteAllTournamentBracketsAsync(tournamentId);
+            await DeleteAllTournamentBracketsAsync(tournamentId);
 
             // Nächste Zweierpotenz berechnen (mindestens 2)
             int bracketSize = 2;
@@ -504,8 +479,7 @@ namespace DartForge.Api.Services
                 {
                     TournamentId = tournamentId,
                     Sequence = i/2,
-                    Name = GetKoGroupName(i),
-                    Phase = BracketPhase.Knockout
+                    Name = GetKoGroupName(i)
                 });
             }
 
@@ -527,6 +501,7 @@ namespace DartForge.Api.Services
         {
             var tournament = await _context.Tournaments
                 .Include(t => t.TournamentPlayers)
+                .Include(t => t.Configurations)
                 .FirstOrDefaultAsync(t => t.Id == tournamentId);
 
             #region Validation
@@ -538,7 +513,7 @@ namespace DartForge.Api.Services
 
             #endregion
 
-            await _braketRepo.DeleteAllTournamentBracketsAsync(tournamentId);
+            await DeleteAllTournamentBracketsAsync(tournamentId);
 
             //var groups = await _groupRepo.GetGroupsAsync(tournamentId);
             var groups = await _context.Groups.Where(g => g.TournamentId == tournamentId).Include(g => g.Matches).ToListAsync();
@@ -558,11 +533,11 @@ namespace DartForge.Api.Services
             List<TournamentPlayer> knockoutPlayers;
             List<TournamentPlayer> tiebreakPlayers;
 
-            if (tournament.TournamentPlayers.Any(x => x.IsQualified))
+            if (tournament.TournamentPlayers.Any(x => x.IsQualifiedForKnockout))
             {
                 // Bereits vorhandene Qualifikation verwenden
                 knockoutPlayers = tournament.TournamentPlayers
-                    .Where(x => x.IsQualified)
+                    .Where(x => x.IsQualifiedForKnockout)
                     .ToList();
 
                 tiebreakPlayers = new List<TournamentPlayer>();
@@ -624,21 +599,24 @@ namespace DartForge.Api.Services
 
             foreach (var player in tournament.TournamentPlayers)
             {
-                player.IsQualified = allQualifiedPlayers.Contains(player);
+                player.IsQualifiedForKnockout = allQualifiedPlayers.Contains(player);
             }
 
             // ---------------------------------------------------------
             // Tiebreaker-Gruppe ggf. erstellen
             // ---------------------------------------------------------
 
-            
+            var latestConfig = tournament.Configurations
+                .OrderByDescending(c => c.VersionNr)
+                .FirstOrDefault();
+
             var matchDuration =
                 options.MatchDurationMinutes ??
-                tournament.Config.MatchDurationMinutes;
+                latestConfig?.MatchDurationMinutes ?? 30;
 
             var breakMinutes =
                 options.BreakBetweenMatchesMinutes ??
-                tournament.Config.BreakBetweenMatchesMinutes;
+                latestConfig?.BreakBetweenMatchesMinutes ?? 5;
 
             options.StartTime = groupPhaseEnd?.AddMinutes(breakMinutes);
             var startTime = options.StartTime ?? tournament.StartDate;
@@ -694,7 +672,7 @@ namespace DartForge.Api.Services
                 TournamentId = tournamentId,
                 Sequence = _context.Groups.Where(x=> x.TournamentId == tournamentId).Max(x => x.Sequence) + 1,
                 Name = name, 
-                GroupPlayers = tiebreakPlayers.Select(x => new GroupPlayer { TournamentPlayerId = x.Id }).ToList(),
+                TournamentPlayers = tiebreakPlayers,
             }};
                 
             await ScheduleGroupMatches(groups);
@@ -719,14 +697,17 @@ namespace DartForge.Api.Services
                     continue;
                 }
 
-                var matches = (await _matchRepo.GetByGroupIdAsync(group.Id)).ToList();
+                var matches = await _context.Matches
+                    .Where(m => m.GroupId == group.Id)
+                    .Include(m => m.Participants)
+                        .ThenInclude(p => p.TournamentPlayer)
+                            .ThenInclude(tp => tp.Player)
+                    .ToListAsync();
 
                 // Alle Spieler der Gruppe ermitteln
-                var groupPlayers = await _context.GroupPlayers
-                    .Where(gp => gp.GroupId == group.Id)
-                    .Include(gp => gp.TournamentPlayer)
-                        .ThenInclude(tp => tp.Player)
-                    .Select(gp => gp.TournamentPlayer)
+                var groupPlayers = await _context.TournamentPlayers
+                    .Where(tp => tp.GroupId == group.Id && tp.TournamentId == group.TournamentId)
+                    .Include(tp => tp.Player)
                     .ToListAsync();
 
                 // Falls noch keine GroupPlayers explizit gespeichert sind, aus Match-Teilnehmern ermitteln
@@ -1027,7 +1008,7 @@ namespace DartForge.Api.Services
         public async Task AdvanceWinner(Match match)
         {
             var braket = match.Bracket ?? await _context.Brackets.FirstOrDefaultAsync(b => b.Id == match.BracketId);
-            if (braket == null || braket.Phase != BracketPhase.Knockout)
+            if (braket == null)
             {
                 return;
             }
@@ -1078,6 +1059,96 @@ namespace DartForge.Api.Services
                     IsWinner = false
                 });
 
+                await _context.SaveChangesAsync();
+            }
+        }
+
+        private async Task DeleteAllTournamentGroupsAsync(int tournamentId)
+        {
+            var tournamentPlayers = await _context.TournamentPlayers
+                .Where(tp => tp.TournamentId == tournamentId && tp.GroupId != null)
+                .ToListAsync();
+
+            foreach (var tp in tournamentPlayers)
+            {
+                tp.GroupId = null;
+                tp.Group = null;
+            }
+
+            var groupMatches = await _context.Matches
+                .Where(m => m.Group != null && m.Group.TournamentId == tournamentId)
+                .ToListAsync();
+
+            if (groupMatches.Count > 0)
+            {
+                _context.Matches.RemoveRange(groupMatches);
+            }
+
+            var groups = await _context.Groups
+                .Where(g => g.TournamentId == tournamentId)
+                .ToListAsync();
+
+            if (groups.Count > 0)
+            {
+                _context.Groups.RemoveRange(groups);
+            }
+
+            await _context.SaveChangesAsync();
+        }
+
+        private async Task DeleteAllTournamentBracketsAsync(int tournamentId)
+        {
+            var bracketMatches = await _context.Matches
+                .Where(m => m.Bracket != null && m.Bracket.TournamentId == tournamentId)
+                .ToListAsync();
+
+            if (bracketMatches.Count > 0)
+            {
+                _context.Matches.RemoveRange(bracketMatches);
+            }
+
+            var brackets = await _context.Brackets
+                .Where(b => b.TournamentId == tournamentId)
+                .ToListAsync();
+
+            if (brackets.Count > 0)
+            {
+                _context.Brackets.RemoveRange(brackets);
+            }
+
+            await _context.SaveChangesAsync();
+        }
+
+        private async Task SetTournamentPlayersAsync(int tournamentId, IEnumerable<int>? playerIds)
+        {
+            if (playerIds is null)
+            {
+                return;
+            }
+
+            var distinctIds = playerIds.Distinct().ToList();
+            if (distinctIds.Count == 0)
+            {
+                return;
+            }
+
+            var existingPlayerIds = await _context.TournamentPlayers
+                .Where(tp => tp.TournamentId == tournamentId)
+                .Select(tp => tp.PlayerId)
+                .ToHashSetAsync();
+
+            var newEntries = distinctIds
+                .Where(id => !existingPlayerIds.Contains(id))
+                .Select(id => new TournamentPlayer
+                {
+                    TournamentId = tournamentId,
+                    PlayerId = id
+                })
+                .ToList();
+
+            if (newEntries.Count > 0)
+            {
+                await _context.TournamentPlayers.AddRangeAsync(newEntries);
                 await _context.SaveChangesAsync();
             }
         }

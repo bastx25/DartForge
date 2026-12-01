@@ -1,18 +1,16 @@
 using DartForge.Api.Interfaces;
+using DartForge.EF.DAL;
 using DartForge.EF.Models;
-using DTC.Api.Data;
-using DTC.Api.Enums;
-using DTC.Api.Models;
-using Microsoft.AspNetCore.Components.Web;
+using DartForge.Shared.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace DartForge.Api.Services
 {
     public class BoardService : IBoardService
     {
-        private readonly DartDbContext _context;
+        private readonly DFDbContext _context;
 
-        public BoardService(DartDbContext context)
+        public BoardService(DFDbContext context)
         {
             _context = context;
         }
@@ -261,7 +259,7 @@ namespace DartForge.Api.Services
         }
 
         public async Task SetBoards(
-            List<Bracket> brakets,
+            List<Bracket> brackets,
             DateTimeOffset startTime,
             int matchDuration,
             int breakMinutes,
@@ -273,13 +271,13 @@ namespace DartForge.Api.Services
                 throw new InvalidOperationException("Es sind noch keine aktiven Dartboards vorhanden. Bitte lege zuerst mindestens ein Dartboard an.");
 
             // Brackets nach Sequence sortieren, um die Runden chronologisch abzuarbeiten
-            var orderedBrackets = brakets.OrderByDescending(b => b.Sequence).ToList();
+            var orderedBrackets = brackets.OrderByDescending(b => b.Sequence).ToList();
 
             DateTimeOffset currentBracketStart = startTime;
 
-            foreach (var braket in orderedBrackets)
+            foreach (var bracket in orderedBrackets)
             {
-                var matchesToSchedule = braket.Matches
+                var matchesToSchedule = bracket.Matches
                     .Where(m => m.Status != MatchStatus.Completed)
                     .ToList();
 
@@ -287,7 +285,7 @@ namespace DartForge.Api.Services
                     continue;
 
                 // Startzeit der aktuellen Runde (Bracket) festlegen
-                braket.PlannedStart = currentBracketStart;
+                bracket.PlannedStart = currentBracketStart;
 
                 // Jedes Bracket startet wieder bei Board 1.
                 // Wir tracken die nächste freie Zeit pro Board für die aktuelle Runde.
@@ -325,7 +323,7 @@ namespace DartForge.Api.Services
                 }
 
                 // Endzeit der aktuellen Runde ist das Ende des am längsten dauernden Matches
-                braket.PlannedEnd = maxMatchEndInBracket;
+                bracket.PlannedEnd = maxMatchEndInBracket;
 
                 // Die nächste Runde beginnt erst, wenn die vorherige Runde komplett abgeschlossen ist (zzgl. Pause)
                 currentBracketStart = maxMatchEndInBracket.AddMinutes(breakMinutes);

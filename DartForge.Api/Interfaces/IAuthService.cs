@@ -1,4 +1,4 @@
-using DTC.Api.Dtos.Auth;
+using DartForge.Contracts.Auth;
 
 namespace DartForge.Api.Interfaces
 {

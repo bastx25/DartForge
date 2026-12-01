@@ -1,7 +1,6 @@
-﻿using DartForge.Api.Infrastructure;
-using DTC.Api.Dtos.Location;
-using DTC.Api.Models;
-using DTC.Api.Services;
+using DartForge.Api.Infrastructure;
+using DartForge.Contracts.Locations;
+using DartForge.EF.Models;
 using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

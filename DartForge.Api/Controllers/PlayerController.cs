@@ -1,8 +1,6 @@
-﻿using DartForge.Api.Infrastructure;
+using DartForge.Api.Infrastructure;
+using DartForge.Contracts.Players;
 using DartForge.EF.Models;
-using DTC.Api.Dtos.Player;
-using DTC.Api.Models;
-using DTC.Api.Services;
 using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;

@@ -1,5 +1,5 @@
+using DartForge.Contracts.MatchMaker;
 using DartForge.EF.Models;
-using DTC.Api.Dtos.MatchMaker;
 
 namespace DartForge.Api.Interfaces
 {

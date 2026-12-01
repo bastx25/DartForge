@@ -1,5 +1,5 @@
-using DTC.Api.Dtos.Public;
-using DTC.Api.Dtos.Tournament;
+using DartForge.Contracts.Public;
+using DartForge.Contracts.Tournaments;
 
 namespace DartForge.Api.Interfaces
 {

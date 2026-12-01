@@ -1,5 +1,7 @@
-﻿using DartForge.Api.Infrastructure;
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.Boards;
+using DartForge.Contracts.MatchParticipants;
 using DartForge.EF.Models;
 using DartForge.Shared.Enums;
 using MapsterMapper;
@@ -228,18 +230,18 @@ public class BoardAccessController : ControllerBase
         match.ActualEnd = DateTimeOffset.UtcNow;
         match.ActualStart ??= match.ActualEnd;
 
+        await uow.SaveChangesAsync(cancellationToken);
+
         try
         {
-            if (match.Bracket?.Phase == BracketPhase.Knockout)
+            if (match.BracketId.HasValue)
             {
-                await _matchMakerService.AdvanceWinner(match);
+                await _matchMakerService.AdvanceKnockoutAsync(match.Id);
             }
         }
         catch
         {
         }
-
-        await uow.SaveChangesAsync(cancellationToken);
 
         return Ok(match.AdaptTraced<BoardMatchDto>(_mapper));
     }

@@ -1,5 +1,4 @@
 using DartForge.Shared.Enums;
-using DTC.Api.Models;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace DartForge.EF.Models

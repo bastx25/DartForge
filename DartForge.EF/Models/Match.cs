@@ -1,5 +1,4 @@
 using DartForge.Shared.Enums;
-using DTC.Api.Models;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace DartForge.EF.Models
@@ -8,7 +7,7 @@ namespace DartForge.EF.Models
     public class Match
     {
         public int Id { get; set; }
-        public int BoardId { get; set; }
+        public int? BoardId { get; set; }
         public int? BracketId { get; set; }
         public int? GroupId { get; set; }
         public MatchStatus Status { get; set; } = MatchStatus.Scheduled;
@@ -22,7 +21,7 @@ namespace DartForge.EF.Models
         public ICollection<MatchParticipant> Participants { get; set; } = new List<MatchParticipant>();               
         public Bracket? Bracket { get; set; }        
         public Group? Group { get; set; }         
-        public Board Board { get; set; } = null!;
+        public Board? Board { get; set; }
    
     }
 }

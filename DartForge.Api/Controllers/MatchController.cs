@@ -1,11 +1,8 @@
-﻿using DartForge.Api.Infrastructure;
+using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.Matches;
+using DartForge.EF.Models;
 using DartForge.Shared.Enums;
-using DTC.Api.Dtos.Match;
-using DTC.Api.Enums;
-using DTC.Api.Interfaces;
-using DTC.Api.Models;
-using DTC.Api.Services;
 using MapsterMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -42,13 +39,13 @@ public class MatchController : ControllerBase
             ?? throw new UnauthorizedAccessException("Benutzer ist nicht authentifiziert.");
     }
 
-    [HttpGet("braket/{braketId:int}")]
+    [HttpGet("bracket/{bracketId:int}")]
     public async Task<ActionResult<IEnumerable<MatchDto>>> GetByBracketId(
-        [FromRoute] int braketId,
+        [FromRoute] int bracketId,
         CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentOwnerId();
-        var hasAccess = await _authService.HasBracketAccessAsync(braketId, userId);
+        var hasAccess = await _authService.HasBracketAccessAsync(bracketId, userId);
         if (!hasAccess)
         {
             return NotFound(new { message = "Runde nicht gefunden oder Zugriff verweigert." });
@@ -60,7 +57,7 @@ public class MatchController : ControllerBase
                 .Include(m => m.Participants)
                     .ThenInclude(p => p.TournamentPlayer)
                         .ThenInclude(tp => tp.Player),
-            predicate: m => m.BracketId == braketId,
+            predicate: m => m.BracketId == bracketId,
             splitQuery: true,
             cancellationToken: cancellationToken);
 
