@@ -128,7 +128,7 @@ public sealed class MappingConfig : IRegister
 
         if (!string.IsNullOrWhiteSpace(player.Nickname))
         {
-            return player.Nickname;
+            return player.DisplayName;
         }
 
         return $"{player.FirstName} {player.LastName}".Trim();

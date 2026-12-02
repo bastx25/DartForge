@@ -326,15 +326,15 @@ namespace DartForge.Api.Services
                 && g.Name.Contains(MatchStatus.Tiebreaker.ToString())
                 && g.Matches.Any(m => m.Status != MatchStatus.Completed));
 
-            if (hasUnfinishedTiebreakers)
-            {
-                throw new InvalidOperationException("Tiebreak-Spiele sind noch nicht abgeschlossen.");
-            }
+            //if (hasUnfinishedTiebreakers)
+            //{
+            //    throw new InvalidOperationException("Tiebreak-Spiele sind noch nicht abgeschlossen.");
+            //}
 
-            if (qualifiedPlayers.Count < 2)
-            {
-                throw new InvalidOperationException("Nicht genügend qualifizierte Spieler für die K.-o.-Phase vorhanden (mindestens 2 erforderlich).");
-            }
+            //if (qualifiedPlayers.Count < 2)
+            //{
+            //    throw new InvalidOperationException("Nicht genügend qualifizierte Spieler für die K.-o.-Phase vorhanden (mindestens 2 erforderlich).");
+            //}
 
             await CreateKnockoutBrackets(tournamentId, options, qualifiedPlayers);
         }
@@ -704,7 +704,9 @@ namespace DartForge.Api.Services
 
             await _uow.SaveChangesAsync();
 
-            return allQualifiedPlayers;
+            //return allQualifiedPlayers;
+
+            return knockoutPlayers;
         }
 
         private async Task<(List<TournamentPlayer> Qualifiers, List<TournamentPlayer> TiebreakPlayers)>

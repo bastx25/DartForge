@@ -119,7 +119,7 @@ export function BoardAccessMatch({
           <button
             type="button"
             onClick={() => setSelectedMatchId(match.matchId)}
-            className="mt-6 w-full rounded-lg bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            className="mt-6 w-full rounded-lg bg-green-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
           >
             Spiel beenden & Score eingeben
           </button>

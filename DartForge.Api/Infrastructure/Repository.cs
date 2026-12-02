@@ -37,26 +37,27 @@ namespace DartForge.Api.Infrastructure
         private bool IsStandalone => _sharedContext is null;
 
         /// <inheritdoc/>
-        public Task<T> AddAsync(T entity, CancellationToken cancellationToken = default)
+        public Task<T> AddAsync(
+    T entity,
+    CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(entity);
 
             return TraceAsync(nameof(AddAsync), null, async _ =>
             {
                 await using var lease = await AcquireContextAsync(cancellationToken);
-                var dbSet = lease.Context.Set<T>();
+                var context = lease.Context;
 
-                // Attach statt Add: Bereits existierende Navigation Properties behalten den Status Unchanged,
-                // während die neue Haupt-Entität (auch bei bereits gesetztem Primary Key) auf Added gesetzt wird.
-                var entry = dbSet.Attach(entity);
-                if (entry.State == EntityState.Unchanged)
+                context.ChangeTracker.TrackGraph(entity, node =>
                 {
-                    entry.State = EntityState.Added;
-                }
+                    node.Entry.State = node.Entry.IsKeySet
+                        ? EntityState.Unchanged
+                        : EntityState.Added;
+                });
 
                 if (lease.OwnsContext)
                 {
-                    await lease.Context.SaveChangesAsync(cancellationToken);
+                    await context.SaveChangesAsync(cancellationToken);
                 }
 
                 return entity;
