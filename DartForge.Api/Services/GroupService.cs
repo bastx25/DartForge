@@ -1,5 +1,6 @@
 using DartForge.Api.Infrastructure;
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.Groups;
 using DartForge.Contracts.Matches;
 using DartForge.EF.Models;
 using MapsterMapper;
@@ -10,11 +11,16 @@ namespace DartForge.Api.Services;
 public class GroupService : IGroupService
 {
     private readonly IRepository<Match> _matchRepo;
+    private readonly IGroupEvaluationService _groupEvaluationService;
     private readonly IMapper _mapper;
 
-    public GroupService(IRepository<Match> matchRepo, IMapper mapper)
+    public GroupService(
+        IRepository<Match> matchRepo,
+        IGroupEvaluationService groupEvaluationService,
+        IMapper mapper)
     {
         _matchRepo = matchRepo;
+        _groupEvaluationService = groupEvaluationService;
         _mapper = mapper;
     }
 
@@ -31,5 +37,10 @@ public class GroupService : IGroupService
             cancellationToken: cancellationToken);
 
         return matches.AdaptTraced<List<MatchDto>>(_mapper);
+    }
+
+    public Task<GroupStandingsDto?> GetGroupStandingsAsync(int groupId, CancellationToken cancellationToken = default)
+    {
+        return _groupEvaluationService.GetGroupStandingsAsync(groupId, cancellationToken);
     }
 }

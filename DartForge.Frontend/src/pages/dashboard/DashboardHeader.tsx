@@ -117,11 +117,19 @@ export function DashboardHeader({
                 {groups.length > 0 && (
                   <optgroup label="Gruppenphase">
                     <option value="group-all">Alle Gruppen</option>
-                    {groups.map((group) => (
-                      <option key={`group-${group.id}`} value={`group-${group.id}`}>
-                        {group.name}
-                      </option>
-                    ))}
+                    {groups.map((group) => {
+                      const isTb =
+                        group.isTiebreaker ||
+                        group.name.toLowerCase().includes("tiebreaker");
+                      return (
+                        <option
+                          key={`group-${group.id}`}
+                          value={`group-${group.id}`}
+                        >
+                          {isTb ? `⚡ ${group.name}` : group.name}
+                        </option>
+                      );
+                    })}
                   </optgroup>
                 )}
 

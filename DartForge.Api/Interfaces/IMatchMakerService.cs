@@ -9,6 +9,7 @@ namespace DartForge.Api.Interfaces
         Task SaveManualGroupsAsync(int tournamentId, ManualGroupSetupDto dto);
         Task GenerateKnockoutAsync(int tournamentId, GenerateGroupsDto options);
         Task AdvanceKnockoutAsync(int matchId);
+        Task RefreshGroupQualificationsAsync(int groupId);
         Task AdvanceWinner(Match match);
     }
 }

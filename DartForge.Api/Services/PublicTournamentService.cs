@@ -15,11 +15,16 @@ namespace DartForge.Api.Services
     public class PublicTournamentService : IPublicTournamentService
     {
         private readonly IUnitOfWork _uow;
+        private readonly IGroupEvaluationService _groupEvaluationService;
         private readonly IMapper _mapper;
 
-        public PublicTournamentService(IUnitOfWork uow, IMapper mapper)
+        public PublicTournamentService(
+            IUnitOfWork uow,
+            IGroupEvaluationService groupEvaluationService,
+            IMapper mapper)
         {
             _uow = uow;
+            _groupEvaluationService = groupEvaluationService;
             _mapper = mapper;
         }
 
@@ -57,6 +62,7 @@ namespace DartForge.Api.Services
         private async Task<PublicTournamentDto> BuildPublicTournamentDtoAsync(Tournament tournament)
         {
             var groups = await _uow.Repository<Group>().GetAllAsync(
+                include: q => q.Include(g => g.SourceGroup),
                 predicate: g => g.TournamentId == tournament.Id,
                 sortBy: nameof(Group.Sequence));
 
@@ -119,6 +125,20 @@ namespace DartForge.Api.Services
                 cancellationToken: cancellationToken);
 
             return matches.AdaptTraced<List<MatchDto>>(_mapper);
+        }
+
+        public async Task<GroupStandingsDto?> GetGroupStandingsAsync(
+            string code,
+            int groupId,
+            CancellationToken cancellationToken = default)
+        {
+            var tournament = await GetTournamentByCodeAsync(code);
+            if (tournament is null || !tournament.Groups.Any(g => g.Id == groupId))
+            {
+                return null;
+            }
+
+            return await _groupEvaluationService.GetGroupStandingsAsync(groupId, cancellationToken);
         }
 
         public async Task<IReadOnlyList<MatchDto>?> GetBracketMatchesAsync(string code, int bracketId, CancellationToken cancellationToken = default)

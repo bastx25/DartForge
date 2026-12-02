@@ -202,6 +202,10 @@ public class BoardAccessService : IBoardAccessService
             {
                 await _matchMakerService.AdvanceKnockoutAsync(match.Id);
             }
+            else if (match.GroupId.HasValue)
+            {
+                await _matchMakerService.RefreshGroupQualificationsAsync(match.GroupId.Value);
+            }
         }
         catch
         {

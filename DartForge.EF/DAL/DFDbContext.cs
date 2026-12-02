@@ -108,7 +108,13 @@ namespace DartForge.EF.DAL
                     .HasForeignKey(g => g.TournamentId)
                     .OnDelete(DeleteBehavior.Cascade);
 
+                entity.HasOne(g => g.SourceGroup)
+                    .WithMany(g => g.TiebreakerGroups)
+                    .HasForeignKey(g => g.SourceGroupId)
+                    .OnDelete(DeleteBehavior.NoAction);
+
                 entity.HasIndex(g => new { g.TournamentId, g.Sequence });
+                entity.HasIndex(g => g.SourceGroupId);
             });
 
             builder.Entity<Bracket>(entity =>

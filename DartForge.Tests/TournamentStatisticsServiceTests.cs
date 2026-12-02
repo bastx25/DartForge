@@ -24,7 +24,8 @@ public class TournamentStatisticsServiceTests
         var config = new TypeAdapterConfig();
         config.Scan(typeof(MappingConfig).Assembly);
         var mapper = new Mapper(config);
-        var service = new TournamentStatisticsService(uow, mapper);
+        var groupEvalService = new GroupEvaluationService(uow);
+        var service = new TournamentStatisticsService(uow, mapper, groupEvalService);
 
         return (context, service);
     }

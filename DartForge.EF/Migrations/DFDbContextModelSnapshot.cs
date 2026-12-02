@@ -191,6 +191,9 @@ namespace DartForge.EF.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("IsTiebreaker")
+                        .HasColumnType("bit");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -201,10 +204,15 @@ namespace DartForge.EF.Migrations
                     b.Property<int>("Sequence")
                         .HasColumnType("int");
 
+                    b.Property<int?>("SourceGroupId")
+                        .HasColumnType("int");
+
                     b.Property<int>("TournamentId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("SourceGroupId");
 
                     b.HasIndex("TournamentId", "Sequence");
 
@@ -678,11 +686,18 @@ namespace DartForge.EF.Migrations
 
             modelBuilder.Entity("DartForge.EF.Models.Group", b =>
                 {
+                    b.HasOne("DartForge.EF.Models.Group", "SourceGroup")
+                        .WithMany("TiebreakerGroups")
+                        .HasForeignKey("SourceGroupId")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("DartForge.EF.Models.Tournament", "Tournament")
                         .WithMany("Groups")
                         .HasForeignKey("TournamentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("SourceGroup");
 
                     b.Navigation("Tournament");
                 });
@@ -896,6 +911,8 @@ namespace DartForge.EF.Migrations
             modelBuilder.Entity("DartForge.EF.Models.Group", b =>
                 {
                     b.Navigation("Matches");
+
+                    b.Navigation("TiebreakerGroups");
 
                     b.Navigation("TournamentPlayers");
                 });

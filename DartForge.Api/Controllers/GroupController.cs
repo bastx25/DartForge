@@ -31,4 +31,18 @@ public class GroupController : ControllerBase
             return BadRequest(ex.Message);
         }
     }
+
+    [HttpGet("{id:int}/standings")]
+    public async Task<IActionResult> GetStandingsByGroupId(
+        [FromRoute] int id,
+        CancellationToken cancellationToken = default)
+    {
+        var standings = await _groupService.GetGroupStandingsAsync(id, cancellationToken);
+        if (standings is null)
+        {
+            return NotFound(new { message = "Gruppe nicht gefunden." });
+        }
+
+        return Ok(standings);
+    }
 }

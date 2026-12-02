@@ -9,6 +9,8 @@ public class StatisticsGroupOptionDto
     public int Sequence { get; set; }
     public int QualifiersPerGroup { get; set; }
     public bool IsTiebreaker { get; set; }
+    public int? SourceGroupId { get; set; }
+    public string? SourceGroupName { get; set; }
 }
 
 public class StatisticsBracketOptionDto

@@ -83,6 +83,8 @@ export interface StatisticsGroupOptionDto {
   sequence: number;
   qualifiersPerGroup: number;
   isTiebreaker: boolean;
+  sourceGroupId: number | null;
+  sourceGroupName: string | null;
 }
 
 export interface StatisticsBracketOptionDto {
@@ -119,6 +121,8 @@ export interface GroupStandingRowDto {
   legsLost: number;
   legDifference: number;
   isQualifiedForKnockout: boolean;
+  isTiedAtCutoff: boolean;
+  resolvedViaTiebreaker: boolean;
 }
 
 export interface GroupStatisticsDto {
@@ -129,6 +133,12 @@ export interface GroupStatisticsDto {
   sequence: number;
   qualifiersPerGroup: number;
   isTiebreaker: boolean;
+  sourceGroupId: number | null;
+  sourceGroupName: string | null;
+  hasOpenRegularMatches: boolean;
+  tiebreakerRequired: boolean;
+  hasPendingTiebreaker: boolean;
+  tiebreakerStatusLabel: string | null;
 
   playerCount: number;
   totalMatches: number;

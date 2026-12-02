@@ -66,7 +66,17 @@ public class TournamentService : ITournamentService
             return null;
         }
 
-        return tournament.AdaptTraced<TournamentDetailDto>(_mapper);
+        var dto = tournament.AdaptTraced<TournamentDetailDto>(_mapper);
+        var groupNamesById = dto.Groups.ToDictionary(g => g.Id, g => g.Name);
+        foreach (var g in dto.Groups)
+        {
+            if (g.SourceGroupId.HasValue && groupNamesById.TryGetValue(g.SourceGroupId.Value, out var sourceName))
+            {
+                g.SourceGroupName = sourceName;
+            }
+        }
+
+        return dto;
     }
 
     public async Task<TournamentDto> CreateAsync(CreateTournamentDto dto, string ownerId, CancellationToken cancellationToken = default)
@@ -165,6 +175,22 @@ public class TournamentService : ITournamentService
             _uow.Repository<Match>().RemoveRange(matches);
         }
 
+        // Remove child tiebreaker groups before parent groups/tournament because SourceGroupId uses NoAction on SQL Server.
+        var tiebreakerGroups = await _uow.Repository<Group>().GetAllAsync(
+            predicate: g => g.TournamentId == id && (g.SourceGroupId != null || g.IsTiebreaker),
+            cancellationToken: cancellationToken,
+            asNoTracking: false);
+
+        if (tiebreakerGroups.Count > 0)
+        {
+            _uow.Repository<Group>().RemoveRange(tiebreakerGroups);
+        }
+
+        if (matches.Count > 0 || tiebreakerGroups.Count > 0)
+        {
+            await _uow.SaveChangesAsync(cancellationToken);
+        }
+
         var deleted = await _uow.Repository<Tournament>().DeleteAsync(cancellationToken, id);
         if (!deleted)
         {
@@ -236,6 +262,7 @@ public class TournamentService : ITournamentService
         }
 
         var groups = await _uow.Repository<Group>().GetAllAsync(
+            include: q => q.Include(g => g.SourceGroup),
             predicate: g => g.TournamentId == tournamentId,
             sortBy: nameof(Group.Sequence),
             cancellationToken: cancellationToken);

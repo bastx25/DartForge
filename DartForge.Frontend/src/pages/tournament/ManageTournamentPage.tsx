@@ -157,7 +157,7 @@ export function ManageTournamentPage() {
     setSelectedPlayerIds(tPlayerData.map((p) => p.playerId));
 
     const nonTiebreakGroups = (tournamentData.groups ?? []).filter(
-      (g) => !g.name.includes("Tiebreaker"),
+      (g) => !g.isTiebreaker && !g.name.includes("Tiebreaker"),
     );
 
     if (
@@ -250,6 +250,7 @@ export function ManageTournamentPage() {
       getTPlayers(tournamentId),
     ]);
     applyLoadedData(updatedTournament, updatedTPlayers);
+    return updatedTournament;
   };
 
   const handleAddManualGroup = () => {
@@ -515,11 +516,15 @@ export function ManageTournamentPage() {
     }
   };
 
-  const hasGroups = (tournament?.groups?.length ?? 0) > 0;
-  const hasBrackets = (tournament?.brackets?.length ?? 0) > 0;
-  const hasTiebreakers = (tournament?.groups ?? []).some((g) =>
-    g.name.includes("Tiebreaker"),
+  const regularGroups = (tournament?.groups ?? []).filter(
+    (g) => !g.isTiebreaker && !g.name.includes("Tiebreaker"),
   );
+  const tiebreakerGroups = (tournament?.groups ?? []).filter(
+    (g) => g.isTiebreaker || g.name.includes("Tiebreaker"),
+  );
+  const hasGroups = regularGroups.length > 0;
+  const hasBrackets = (tournament?.brackets?.length ?? 0) > 0;
+  const hasTiebreakers = tiebreakerGroups.length > 0;
   const knockoutPrepared =
     selectedTConfig?.mode === TournamentMode.GroupStageandKnockout;
 
@@ -557,8 +562,17 @@ export function ManageTournamentPage() {
         knockoutDrawMode,
       });
 
-      await reloadTournamentState();
-      setSuccess("Die K.-o.-Phase wurde generiert.");
+      const updated = await reloadTournamentState();
+      const updatedTiebreakers = (updated.groups ?? []).filter(
+        (g) => g.isTiebreaker || g.name.includes("Tiebreaker"),
+      );
+      if (updated.brackets.length === 0 && updatedTiebreakers.length > 0) {
+        setSuccess(
+          `Tiebreaker erforderlich (${updatedTiebreakers.map((g) => g.name).join(", ")}). Bitte schließe zuerst die offenen Tiebreaker-Matches ab und generiere anschließend die K.-o.-Phase.`,
+        );
+      } else {
+        setSuccess("Die K.-o.-Phase wurde generiert.");
+      }
     } catch (err) {
       console.error(err);
       setError(
@@ -862,12 +876,12 @@ export function ManageTournamentPage() {
             <span className="font-semibold text-gray-900">Turnierstand:</span>
             {hasGroups && (
               <span className="rounded-full bg-blue-50 px-2.5 py-1 font-medium text-blue-700">
-                {tournament.groups.length} Gruppe(n) angelegt
+                {regularGroups.length} Gruppe(n) angelegt
               </span>
             )}
             {hasTiebreakers && (
               <span className="rounded-full bg-purple-50 px-2.5 py-1 font-medium text-purple-700">
-                Tiebreaker-Spiele vorhanden
+                Tiebreaker ({tiebreakerGroups.map((g) => g.name).join(", ")})
               </span>
             )}
             {hasBrackets && (

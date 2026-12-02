@@ -87,6 +87,7 @@ builder.Services.AddScoped<IMatchMakerService, MatchMakerService>();
 builder.Services.AddScoped<IBoardService, BoardService>();
 builder.Services.AddScoped<IBoardAccessService, BoardAccessService>();
 builder.Services.AddScoped<IBracketService, BracketService>();
+builder.Services.AddScoped<IGroupEvaluationService, GroupEvaluationService>();
 builder.Services.AddScoped<IGroupService, GroupService>();
 builder.Services.AddScoped<ILocationService, LocationService>();
 builder.Services.AddScoped<IMatchService, MatchService>();

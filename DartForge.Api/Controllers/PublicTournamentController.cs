@@ -1,4 +1,5 @@
 using DartForge.Api.Interfaces;
+using DartForge.Contracts.Groups;
 using DartForge.Contracts.Matches;
 using DartForge.Contracts.Public;
 using DartForge.Contracts.Tournaments;
@@ -63,6 +64,21 @@ public class PublicTournamentController : ControllerBase
         }
 
         return Ok(matches);
+    }
+
+    [HttpGet("{code}/groups/{groupId:int}/standings")]
+    public async Task<ActionResult<GroupStandingsDto>> GetGroupStandings(
+        [FromRoute] string code,
+        [FromRoute] int groupId,
+        CancellationToken cancellationToken = default)
+    {
+        var standings = await _publicTournamentService.GetGroupStandingsAsync(code, groupId, cancellationToken);
+        if (standings is null)
+        {
+            return NotFound(new { message = "Gruppe oder Turnier nicht gefunden." });
+        }
+
+        return Ok(standings);
     }
 
     [HttpGet("{code}/brackets/{bracketId:int}/matches")]

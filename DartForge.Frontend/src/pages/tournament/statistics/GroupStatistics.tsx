@@ -25,13 +25,35 @@ export function GroupStatistics({ data }: GroupStatisticsProps) {
                 {data.groupName}
               </h2>
               {data.isTiebreaker ? (
-                <span className="rounded-full bg-purple-50 px-2.5 py-0.5 text-xs font-semibold text-purple-700">
-                  Tiebreaker-Gruppe
-                </span>
+                <>
+                  <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-800">
+                    Tiebreaker-Match
+                  </span>
+                  {data.sourceGroupName && (
+                    <span className="rounded-full bg-purple-50 px-2.5 py-0.5 text-xs font-medium text-purple-700">
+                      Für {data.sourceGroupName}
+                    </span>
+                  )}
+                </>
               ) : (
-                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                  Qualifikationsplätze: {data.qualifiersPerGroup}
-                </span>
+                <>
+                  <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                    Qualifikationsplätze: {data.qualifiersPerGroup}
+                  </span>
+                  {data.tiebreakerStatusLabel && (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        data.hasPendingTiebreaker
+                          ? "bg-purple-100 text-purple-800"
+                          : data.tiebreakerRequired
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-green-50 text-green-700"
+                      }`}
+                    >
+                      {data.tiebreakerStatusLabel}
+                    </span>
+                  )}
+                </>
               )}
             </div>
             <p className="mt-1 text-sm text-gray-500">
@@ -169,15 +191,18 @@ export function GroupStatistics({ data }: GroupStatisticsProps) {
         </div>
       </div>
 
-      {/* Tabellenstand */}
+      {/* Tabellenstand / Tiebreaker-Ergebnis */}
       <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-200 px-6 py-5 sm:px-8">
           <h3 className="text-lg font-semibold text-gray-900">
-            Tabellenstand · {data.groupName}
+            {data.isTiebreaker
+              ? `Tiebreaker-Ergebnis · ${data.groupName}`
+              : `Tabellenstand · ${data.groupName}`}
           </h3>
           <p className="mt-0.5 text-sm text-gray-500">
-            Sortierung nach Gruppenwertung: Siege, Leg-Differenz und gewonnene
-            Legs.
+            {data.isTiebreaker
+              ? `Entscheidungsspiele für ${data.sourceGroupName ?? "die ursprüngliche Gruppe"} (keine reguläre Gruppenphase).`
+              : "Sortierung nach Gruppenwertung: Siege, Leg-Differenz und gewonnene Legs."}
           </p>
         </div>
 
@@ -208,7 +233,12 @@ export function GroupStatistics({ data }: GroupStatisticsProps) {
                       {row.rank}.
                     </td>
                     <td className="px-4 py-3 font-medium text-gray-900">
-                      {row.playerName}
+                      <span>{row.playerName}</span>
+                      {row.resolvedViaTiebreaker && (
+                        <span className="ml-2 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700">
+                          Tiebreaker gewonnen
+                        </span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-right text-gray-900">
                       {row.matchesPlayed}
@@ -247,6 +277,16 @@ export function GroupStatistics({ data }: GroupStatisticsProps) {
                       {row.isQualifiedForKnockout ? (
                         <span className="rounded-full bg-green-50 px-2.5 py-0.5 text-xs font-semibold text-green-700">
                           Qualifiziert
+                        </span>
+                      ) : row.isTiedAtCutoff ? (
+                        <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                          Tiebreaker
+                        </span>
+                      ) : !data.hasOpenRegularMatches &&
+                        !data.tiebreakerRequired &&
+                        data.totalMatches > 0 ? (
+                        <span className="text-xs text-gray-400">
+                          Nicht qualifiziert
                         </span>
                       ) : (
                         <span className="text-xs text-gray-400">—</span>

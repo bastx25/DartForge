@@ -12,11 +12,16 @@ public class TournamentStatisticsService : ITournamentStatisticsService
 {
     private readonly IUnitOfWork _uow;
     private readonly IMapper _mapper;
+    private readonly IGroupEvaluationService _groupEvaluationService;
 
-    public TournamentStatisticsService(IUnitOfWork uow, IMapper mapper)
+    public TournamentStatisticsService(
+        IUnitOfWork uow,
+        IMapper mapper,
+        IGroupEvaluationService groupEvaluationService)
     {
         _uow = uow;
         _mapper = mapper;
+        _groupEvaluationService = groupEvaluationService;
     }
 
     public async Task<TournamentStatisticsDto?> GetTournamentStatisticsAsync(
@@ -103,11 +108,21 @@ public class TournamentStatisticsService : ITournamentStatisticsService
 
         var results = ComputeResultStatistics(completedRegularMatches);
 
+        var groupNamesById = tournament.Groups.ToDictionary(g => g.Id, g => g.Name);
         var groupOptions = tournament.Groups
             .OrderBy(g => g.Sequence)
             .ThenBy(g => g.Id)
             .ToList()
             .AdaptTraced<List<StatisticsGroupOptionDto>>(_mapper);
+
+        foreach (var option in groupOptions)
+        {
+            if (option.SourceGroupId.HasValue &&
+                groupNamesById.TryGetValue(option.SourceGroupId.Value, out var sourceName))
+            {
+                option.SourceGroupName = sourceName;
+            }
+        }
 
         var bracketOptions = tournament.Brackets
             .OrderByDescending(b => b.Sequence)
@@ -138,66 +153,89 @@ public class TournamentStatisticsService : ITournamentStatisticsService
             return null;
         }
 
-        var groups = await _uow.Repository<Group>().GetAllAsync(
+        var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
             include: q => q
-                .Include(g => g.Tournament)
-                .Include(g => g.TournamentPlayers)
+                .Include(t => t.Configurations)
+                .Include(t => t.Groups)
+                .Include(t => t.TournamentPlayers)
                     .ThenInclude(tp => tp.Player),
-            predicate: g =>
-                g.Id == groupId &&
-                g.TournamentId == tournamentId &&
-                g.Tournament.OwnerId == ownerId,
+            predicate: t => t.Id == tournamentId && t.OwnerId == ownerId,
             take: 1,
             splitQuery: true,
             cancellationToken: cancellationToken,
             asNoTracking: true);
 
-        var group = groups.FirstOrDefault();
-        if (group is null)
+        var tournament = tournaments.FirstOrDefault();
+        var group = tournament?.Groups.FirstOrDefault(g => g.Id == groupId);
+        if (tournament is null || group is null)
         {
             return null;
         }
 
-        var matches = await _uow.Repository<Match>().GetAllAsync(
+        var allGroupMatches = await _uow.Repository<Match>().GetAllAsync(
             include: q => q
                 .Include(m => m.Participants)
                     .ThenInclude(p => p.TournamentPlayer)
                         .ThenInclude(tp => tp.Player),
-            predicate: m => m.GroupId == groupId,
+            predicate: m => m.Group != null && m.Group.TournamentId == tournamentId,
             splitQuery: true,
             cancellationToken: cancellationToken,
             asNoTracking: true);
 
-        // Combine directly assigned group players with participants appearing in group matches,
-        // because tiebreaker generation can reassign TournamentPlayer.GroupId.
-        var playersById = group.TournamentPlayers.ToDictionary(tp => tp.Id);
-        foreach (var participant in matches.SelectMany(m => m.Participants))
-        {
-            if (participant.TournamentPlayer is not null &&
-                !playersById.ContainsKey(participant.TournamentPlayerId))
-            {
-                playersById[participant.TournamentPlayerId] = participant.TournamentPlayer;
-            }
-        }
+        var groupNamesById = tournament.Groups.ToDictionary(g => g.Id, g => g.Name);
+        var fallbackQualifiers = tournament.Configurations
+            .OrderByDescending(c => c.VersionNr)
+            .Select(c => (int?)c.QualifiersPerGroup)
+            .FirstOrDefault();
 
-        var standings = ComputeGroupStandings(playersById.Values, matches);
-
-        var topPlayers = new List<GroupStandingRowDto>();
-        if (standings.Any(s => s.MatchesPlayed > 0))
+        // Populate group.TournamentPlayers from tournament.TournamentPlayers for in-memory evaluation
+        foreach (var g in tournament.Groups)
         {
-            var leader = standings[0];
-            topPlayers = standings
-                .Where(s =>
-                    s.Wins == leader.Wins &&
-                    s.LegDifference == leader.LegDifference &&
-                    s.LegsWon == leader.LegsWon)
+            g.TournamentPlayers = tournament.TournamentPlayers
+                .Where(tp => tp.GroupId == g.Id)
                 .ToList();
         }
+
+        var evaluation = _groupEvaluationService.EvaluateSingleGroup(
+            group,
+            tournament.Groups,
+            allGroupMatches,
+            fallbackQualifiers)!;
+
+        var standings = evaluation.Standings.Select(s =>
+        {
+            var tp = s.TournamentPlayer;
+            var name = FormatPlayerName(tp.Player);
+            return new GroupStandingRowDto
+            {
+                Rank = s.Rank,
+                TournamentPlayerId = tp.Id,
+                PlayerId = tp.PlayerId,
+                PlayerName = string.IsNullOrWhiteSpace(name) ? $"Spieler #{tp.PlayerId}" : name,
+                Nickname = tp.Player?.Nickname,
+                MatchesPlayed = s.MatchesPlayed,
+                OpenMatches = s.OpenMatches,
+                Wins = s.Wins,
+                Losses = s.Losses,
+                WinRate = s.WinRate,
+                LegsWon = s.LegsWon,
+                LegsLost = s.LegsLost,
+                LegDifference = s.LegDifference,
+                IsQualifiedForKnockout = s.IsQualifiedForKnockout,
+                IsTiedAtCutoff = s.IsTiedAtCutoff,
+                ResolvedViaTiebreaker = s.ResolvedViaTiebreaker
+            };
+        }).ToList();
+
+        var topPlayers = standings.Any(s => s.MatchesPlayed > 0)
+            ? standings.Where(s => s.Rank == 1).ToList()
+            : new List<GroupStandingRowDto>();
 
         var qualifiedPlayers = standings
             .Where(s => s.IsQualifiedForKnockout)
             .ToList();
 
+        var matches = allGroupMatches.Where(m => m.GroupId == groupId).ToList();
         var matchCounts = ComputeMatchCounts(matches);
         var completedRegularMatches = matches
             .Where(m => !IsByeMatch(m) && m.Status == MatchStatus.Completed)
@@ -211,15 +249,26 @@ public class TournamentStatisticsService : ITournamentStatisticsService
             ? Math.Round((double)totalLegsPlayed / completedRegularMatches.Count, 2)
             : 0.0;
 
+        string? sourceGroupName = group.SourceGroupId.HasValue &&
+            groupNamesById.TryGetValue(group.SourceGroupId.Value, out var srcName)
+            ? srcName
+            : null;
+
         return new GroupStatisticsDto
         {
             GroupId = group.Id,
             TournamentId = group.TournamentId,
-            TournamentName = group.Tournament.Name,
+            TournamentName = tournament.Name,
             GroupName = group.Name,
             Sequence = group.Sequence,
-            QualifiersPerGroup = group.QualifiersPerGroup,
-            IsTiebreaker = IsTiebreakerGroup(group),
+            QualifiersPerGroup = evaluation.EffectiveQualifiersPerGroup,
+            IsTiebreaker = evaluation.IsTiebreaker,
+            SourceGroupId = group.SourceGroupId,
+            SourceGroupName = sourceGroupName,
+            HasOpenRegularMatches = evaluation.HasOpenRegularMatches,
+            TiebreakerRequired = evaluation.TiebreakerRequired,
+            HasPendingTiebreaker = evaluation.HasPendingTiebreaker,
+            TiebreakerStatusLabel = evaluation.TiebreakerStatusLabel,
             PlayerCount = standings.Count,
             TotalMatches = matchCounts.TotalMatches,
             CompletedMatches = matchCounts.CompletedMatches,
@@ -396,9 +445,6 @@ public class TournamentStatisticsService : ITournamentStatisticsService
 
     private static bool IsByeMatch(Match match) =>
         match.Status == MatchStatus.Completed && match.Participants.Count == 1;
-
-    private static bool IsTiebreakerGroup(Group group) =>
-        group.Name.Contains(MatchStatus.Tiebreaker.ToString(), StringComparison.OrdinalIgnoreCase);
 
     private static string FormatBracketName(Bracket bracket) =>
         !string.IsNullOrWhiteSpace(bracket.Name) ? bracket.Name : $"Runde {bracket.Sequence}";
@@ -639,55 +685,6 @@ public class TournamentStatisticsService : ITournamentStatisticsService
             .ThenBy(p => p.PlayerName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(p => p.TournamentPlayerId)
             .ToList();
-    }
-
-    private static List<GroupStandingRowDto> ComputeGroupStandings(
-        IEnumerable<TournamentPlayer> players,
-        IEnumerable<Match> matches)
-    {
-        var accumulators = AccumulatePlayerStats(players, matches).Values;
-
-        // Follows the exact ranking criteria from MatchMakerService.GetGroupResults:
-        // 1. Wins, 2. LegDifference, 3. LegsWon, 4. TournamentPlayerId
-        var sorted = accumulators
-            .Select(acc =>
-            {
-                var tp = acc.TournamentPlayer;
-                var name = FormatPlayerName(tp.Player);
-                var legDiff = acc.LegsWon - acc.LegsLost;
-                var winRate = acc.MatchesPlayed > 0
-                    ? Math.Round((double)acc.Wins / acc.MatchesPlayed * 100, 1)
-                    : 0.0;
-
-                return new GroupStandingRowDto
-                {
-                    TournamentPlayerId = tp.Id,
-                    PlayerId = tp.PlayerId,
-                    PlayerName = string.IsNullOrWhiteSpace(name) ? $"Spieler #{tp.PlayerId}" : name,
-                    Nickname = tp.Player?.Nickname,
-                    MatchesPlayed = acc.MatchesPlayed,
-                    OpenMatches = acc.OpenMatches,
-                    Wins = acc.Wins,
-                    Losses = acc.Losses,
-                    WinRate = winRate,
-                    LegsWon = acc.LegsWon,
-                    LegsLost = acc.LegsLost,
-                    LegDifference = legDiff,
-                    IsQualifiedForKnockout = tp.IsQualifiedForKnockout
-                };
-            })
-            .OrderByDescending(r => r.Wins)
-            .ThenByDescending(r => r.LegDifference)
-            .ThenByDescending(r => r.LegsWon)
-            .ThenBy(r => r.TournamentPlayerId)
-            .ToList();
-
-        for (var i = 0; i < sorted.Count; i++)
-        {
-            sorted[i].Rank = i + 1;
-        }
-
-        return sorted;
     }
 
     private static ResultStatisticsDto ComputeResultStatistics(IReadOnlyCollection<Match> completedRegularMatches)

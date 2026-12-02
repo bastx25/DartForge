@@ -12,11 +12,16 @@ namespace DartForge.Api.Services
         private readonly IUnitOfWork _uow;
         private readonly Random _random = Random.Shared;
         private readonly IBoardService _boardService;
+        private readonly IGroupEvaluationService _groupEvaluationService;
 
-        public MatchMakerService(IUnitOfWork uow, IBoardService boardService)
+        public MatchMakerService(
+            IUnitOfWork uow,
+            IBoardService boardService,
+            IGroupEvaluationService groupEvaluationService)
         {
             _uow = uow;
             _boardService = boardService;
+            _groupEvaluationService = groupEvaluationService;
         }
 
         public async Task GenerateGroupsAsync(int tournamentId, GenerateGroupsDto options)
@@ -318,25 +323,25 @@ namespace DartForge.Api.Services
 
         public async Task GenerateKnockoutAsync(int tournamentId, GenerateGroupsDto options)
         {
-            var qualifiedPlayers = await CheckAndHandleForTiebreaks(tournamentId, options);
+            ArgumentNullException.ThrowIfNull(options);
 
-            // Prüfen, ob noch unvollständige Tiebreaker existieren
-            var hasUnfinishedTiebreakers = await _uow.Repository<Group>().AnyAsync(g =>
-                g.TournamentId == tournamentId
-                && g.Name.Contains(MatchStatus.Tiebreaker.ToString())
-                && g.Matches.Any(m => m.Status != MatchStatus.Completed));
+            var outcome = await PrepareKnockoutQualificationAsync(tournamentId, options);
+            if (outcome.HasPendingTiebreakers)
+            {
+                return;
+            }
 
-            //if (hasUnfinishedTiebreakers)
-            //{
-            //    throw new InvalidOperationException("Tiebreak-Spiele sind noch nicht abgeschlossen.");
-            //}
+            if (outcome.QualifiedPlayers.Count < 2)
+            {
+                throw new InvalidOperationException(
+                    "Nicht genügend qualifizierte Spieler für die K.-o.-Phase vorhanden (mindestens 2 erforderlich).");
+            }
 
-            //if (qualifiedPlayers.Count < 2)
-            //{
-            //    throw new InvalidOperationException("Nicht genügend qualifizierte Spieler für die K.-o.-Phase vorhanden (mindestens 2 erforderlich).");
-            //}
-
-            await CreateKnockoutBrackets(tournamentId, options, qualifiedPlayers);
+            await CreateKnockoutBrackets(
+                tournamentId,
+                options,
+                outcome.QualifiedPlayers,
+                outcome.GroupEvaluations);
         }
 
         private static bool IsPowerOf2(int count)
@@ -344,7 +349,11 @@ namespace DartForge.Api.Services
             return count > 0 && (count & (count - 1)) == 0;
         }
 
-        private async Task CreateKnockoutBrackets(int tournamentId, GenerateGroupsDto options, List<TournamentPlayer> qualifiedPlayers)
+        private async Task CreateKnockoutBrackets(
+            int tournamentId,
+            GenerateGroupsDto options,
+            List<TournamentPlayer> qualifiedPlayers,
+            IReadOnlyList<GroupEvaluationResult>? precomputedEvaluations = null)
         {
             await DeleteAllTournamentBracketsAsync(tournamentId);
 
@@ -362,16 +371,40 @@ namespace DartForge.Api.Services
 
             if (options.KnockoutDrawMode == KnockoutDrawMode.RankedSeeding)
             {
-                // Ergebnisse und Gruppenplatzierungen aller Gruppen laden
-                var groups = (await _uow.Repository<Group>().GetAllAsync(
-                    include: q => q.Include(g => g.Matches),
-                    predicate: g => g.TournamentId == tournamentId,
-                    asNoTracking: false)).ToList();
+                IReadOnlyList<GroupEvaluationResult> evaluations;
+                if (precomputedEvaluations is not null)
+                {
+                    evaluations = precomputedEvaluations;
+                }
+                else
+                {
+                    var groups = (await _uow.Repository<Group>().GetAllAsync(
+                        include: q => q
+                            .Include(g => g.SourceGroup)
+                            .Include(g => g.TournamentPlayers)
+                                .ThenInclude(tp => tp.Player),
+                        predicate: g => g.TournamentId == tournamentId,
+                        splitQuery: true,
+                        asNoTracking: true)).ToList();
 
-                var groupResults = await GetGroupResults(groups);
-                var playerStatsMap = groupResults
-                    .SelectMany(g => g.Players)
-                    .ToDictionary(p => p.Player.Id, p => p);
+                    var groupMatches = (await _uow.Repository<Match>().GetAllAsync(
+                        include: q => q
+                            .Include(m => m.Participants)
+                                .ThenInclude(p => p.TournamentPlayer)
+                                    .ThenInclude(tp => tp.Player),
+                        predicate: m => m.Group != null && m.Group.TournamentId == tournamentId,
+                        splitQuery: true,
+                        asNoTracking: true)).ToList();
+
+                    evaluations = _groupEvaluationService.EvaluateTournamentGroups(
+                        groups,
+                        groupMatches,
+                        options.QualifiersPerGroup);
+                }
+
+                var playerStatsMap = evaluations
+                    .SelectMany(e => e.Standings)
+                    .ToDictionary(s => s.TournamentPlayer.Id, s => s);
 
                 // Gruppenübergreifende Rangliste:
                 // 1. Gruppenrang (Gruppenerste vor Gruppenzweiten usw.)
@@ -382,15 +415,17 @@ namespace DartForge.Api.Services
                 // 6. Gewonnene Legs
                 // 7. Stabile Spieler-ID
                 orderedPlayers = qualifiedPlayers
-                    .Select(p => playerStatsMap.TryGetValue(p.Id, out var s) ? s : new GroupPlayerResult(p, 0))
-                    .OrderBy(s => s.GroupRank > 0 ? s.GroupRank : 999)
+                    .Select(p => playerStatsMap.TryGetValue(p.Id, out var s)
+                        ? s
+                        : new EvaluatedGroupPlayer(0, p, 0, 0, 0, 0, 0, 0, 0, 0, true, false, false))
+                    .OrderBy(s => s.Rank > 0 ? s.Rank : 999)
                     .ThenByDescending(s => s.WinRate)
                     .ThenByDescending(s => s.Wins)
-                    .ThenByDescending(s => s.LegDiffPerMatch)
-                    .ThenByDescending(s => s.LegDiff)
+                    .ThenByDescending(s => s.MatchesPlayed > 0 ? (double)s.LegDifference / s.MatchesPlayed : 0)
+                    .ThenByDescending(s => s.LegDifference)
                     .ThenByDescending(s => s.LegsWon)
-                    .ThenBy(s => s.Player.Id)
-                    .Select(s => s.Player)
+                    .ThenBy(s => s.TournamentPlayer.Id)
+                    .Select(s => s.TournamentPlayer)
                     .ToList();
             }
             else
@@ -553,402 +588,293 @@ namespace DartForge.Api.Services
             };   
         }
 
-        private async Task<List<TournamentPlayer>> CheckAndHandleForTiebreaks(int tournamentId, GenerateGroupsDto options)
+        private async Task<KnockoutPreparationResult> PrepareKnockoutQualificationAsync(
+            int tournamentId,
+            GenerateGroupsDto options)
         {
             var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
                 include: q => q
                     .Include(t => t.TournamentPlayers)
+                        .ThenInclude(tp => tp.Player)
                     .Include(t => t.Configurations),
                 predicate: t => t.Id == tournamentId,
                 take: 1,
+                splitQuery: true,
                 asNoTracking: false);
             var tournament = tournaments.FirstOrDefault();
-
-            #region Validation
 
             if (tournament == null)
                 throw new KeyNotFoundException($"Turnier {tournamentId} wurde nicht gefunden.");
 
             ValidateGroupOptions(options);
 
-            #endregion
-
             await DeleteAllTournamentBracketsAsync(tournamentId);
 
-            //var groups = await _groupRepo.GetGroupsAsync(tournamentId);
             var groups = (await _uow.Repository<Group>().GetAllAsync(
-                include: q => q.Include(g => g.Matches),
+                include: q => q
+                    .Include(g => g.SourceGroup)
+                    .Include(g => g.TournamentPlayers)
+                        .ThenInclude(tp => tp.Player),
                 predicate: g => g.TournamentId == tournamentId,
+                splitQuery: true,
                 asNoTracking: false)).ToList();
 
-            var groupPhaseEnd = groups
-                    .SelectMany(g => g.Matches)
-                    .Select(m => m.PlannedEnd)
-                    .Max();
-
-            var groupResults = await GetGroupResults(groups);
-
-            // ---------------------------------------------------------
-            // Spieler bestimmen, die direkt für das Knockout qualifiziert
-            // sind bzw. in den Tiebreak kommen.
-            // ---------------------------------------------------------
-
-            List<TournamentPlayer> knockoutPlayers;
-            List<TournamentPlayer> tiebreakPlayers;
-
-            if (tournament.TournamentPlayers.Any(x => x.IsQualifiedForKnockout))
-            {
-                // Bereits vorhandene Qualifikation verwenden
-                knockoutPlayers = tournament.TournamentPlayers
-                    .Where(x => x.IsQualifiedForKnockout)
-                    .ToList();
-
-                tiebreakPlayers = new List<TournamentPlayer>();
-            }
-            else
-            {
-                (knockoutPlayers, tiebreakPlayers) =
-                    GetKnockoutPlayers(
-                        groupResults,
-                        options.QualifiersPerGroup);
-            }
-
-            // ---------------------------------------------------------
-            // Tiebreaker-Gruppe suchen
-            // ---------------------------------------------------------
-
-            var tiebreakerGroup = groups
-                .LastOrDefault(g =>
-                    g.Name.Contains(MatchStatus.Tiebreaker.ToString()));
-
-            var tiebreakerGroups = tiebreakerGroup != null
-                ? new List<Group> { tiebreakerGroup }
-                : new List<Group>();
-
-            // ---------------------------------------------------------
-            // Anzahl der noch benötigten Qualifikanten berechnen
-            // ---------------------------------------------------------
-
-            var requiredKnockoutPlayers =
-                options.QualifiersPerGroup * options.GroupCount;
-
-            var qualifiersFromTiebreak =
-                requiredKnockoutPlayers - knockoutPlayers.Count;
-
-            // ---------------------------------------------------------
-            // Tiebreaker-Ergebnisse laden
-            // ---------------------------------------------------------
-
-            var (qualifiers, tiebreakPlayersFromGroup) =
-                await GetQualifiersFromTiebreaker(
-                    tiebreakerGroups,
-                    Math.Max(0, qualifiersFromTiebreak));
-
-            // Falls noch keine Tiebreaker-Gruppe existiert,
-            // die zuvor ermittelten Tiebreak-Spieler verwenden.
-            if (!tiebreakerGroups.Any())
-            {
-                tiebreakPlayersFromGroup = tiebreakPlayers;
-            }
-
-            // ---------------------------------------------------------
-            // Qualifizierte Spieler setzen
-            // ---------------------------------------------------------
-
-            var allQualifiedPlayers = knockoutPlayers
-                .Concat(qualifiers)
-                .Distinct()
-                .ToList();
-
-            foreach (var player in tournament.TournamentPlayers)
-            {
-                player.IsQualifiedForKnockout = allQualifiedPlayers.Contains(player);
-            }
-
-            // ---------------------------------------------------------
-            // Tiebreaker-Gruppe ggf. erstellen
-            // ---------------------------------------------------------
+            var groupMatches = (await _uow.Repository<Match>().GetAllAsync(
+                include: q => q
+                    .Include(m => m.Participants)
+                        .ThenInclude(p => p.TournamentPlayer)
+                            .ThenInclude(tp => tp.Player),
+                predicate: m => m.Group != null && m.Group.TournamentId == tournamentId,
+                splitQuery: true,
+                asNoTracking: false)).ToList();
 
             var latestConfig = tournament.Configurations
                 .OrderByDescending(c => c.VersionNr)
                 .FirstOrDefault();
 
-            var matchDuration =
-                options.MatchDurationMinutes ??
-                latestConfig?.MatchDurationMinutes ?? 30;
+            var fallbackQualifiers = options.QualifiersPerGroup != 1
+                ? options.QualifiersPerGroup
+                : latestConfig?.QualifiersPerGroup is > 0
+                    ? latestConfig.QualifiersPerGroup
+                    : options.QualifiersPerGroup;
 
-            var breakMinutes =
-                options.BreakBetweenMatchesMinutes ??
-                latestConfig?.BreakBetweenMatchesMinutes ?? 5;
+            var matchDuration = options.MatchDurationMinutes ?? latestConfig?.MatchDurationMinutes ?? 30;
+            var breakMinutes = options.BreakBetweenMatchesMinutes ?? latestConfig?.BreakBetweenMatchesMinutes ?? 5;
 
+            var hasAnyCompletedGroupMatch = groupMatches.Any(m =>
+                !(m.Status == MatchStatus.Completed && m.Participants.Count == 1) &&
+                m.Status == MatchStatus.Completed);
+
+            var hasAnyTiebreakerGroup = groups.Any(g => _groupEvaluationService.IsTiebreakerGroup(g));
+
+            // Respect manual qualification selections when no group matches have been completed yet.
+            if (!hasAnyCompletedGroupMatch &&
+                !hasAnyTiebreakerGroup &&
+                tournament.TournamentPlayers.Any(tp => tp.IsQualifiedForKnockout))
+            {
+                var manualQualifiers = tournament.TournamentPlayers
+                    .Where(tp => tp.IsQualifiedForKnockout)
+                    .ToList();
+
+                var fallbackStart = options.StartTime ??
+                    groupMatches.Select(m => m.PlannedEnd).Max()?.AddMinutes(breakMinutes) ??
+                    tournament.StartDate;
+                options.StartTime = fallbackStart;
+
+                return new KnockoutPreparationResult(
+                    QualifiedPlayers: manualQualifiers,
+                    HasPendingTiebreakers: false,
+                    GroupEvaluations: _groupEvaluationService.EvaluateTournamentGroups(
+                        groups,
+                        groupMatches,
+                        fallbackQualifiers));
+            }
+
+            var evaluations = _groupEvaluationService.EvaluateTournamentGroups(
+                groups,
+                groupMatches,
+                fallbackQualifiers);
+
+            var nextSequence = groups.Count > 0 ? groups.Max(g => g.Sequence) + 1 : 1;
+            var newTiebreakerGroups = new List<Group>();
+
+            foreach (var eval in evaluations)
+            {
+                if (!eval.NeedsNewTiebreaker ||
+                    eval.PlayersForNewTiebreaker.Count < 2 ||
+                    eval.RemainingSlotsForNewTiebreaker <= 0)
+                {
+                    continue;
+                }
+
+                var roundNumber = eval.LinkedTiebreakerGroups.Count + 1;
+                var tbName = roundNumber == 1
+                    ? $"Tiebreaker {eval.Group.Name}"
+                    : $"Tiebreaker {eval.Group.Name} (Runde {roundNumber})";
+
+                // Important: do NOT add TournamentPlayers to tbGroup.TournamentPlayers,
+                // because EF would overwrite TournamentPlayer.GroupId away from the source group.
+                var tbGroup = new Group
+                {
+                    TournamentId = tournamentId,
+                    Sequence = nextSequence++,
+                    Name = tbName,
+                    QualifiersPerGroup = eval.RemainingSlotsForNewTiebreaker,
+                    IsTiebreaker = true,
+                    SourceGroupId = eval.Group.Id
+                };
+
+                var tbPlayerIds = eval.PlayersForNewTiebreaker.Select(tp => tp.Id).ToList();
+                var candidates = CreateBracketRobinCandidates(tbGroup, tbPlayerIds);
+                var orderedCandidates = OrderMatchesFairly(candidates);
+
+                foreach (var candidate in orderedCandidates)
+                {
+                    var match = new Match
+                    {
+                        Group = tbGroup,
+                        Status = MatchStatus.Scheduled,
+                        PlannedStart = null,
+                        PlannedEnd = null,
+                        ActualEnd = null,
+                        BoardId = null
+                    };
+
+                    foreach (var tournamentPlayerId in candidate.PlayerIds)
+                    {
+                        match.Participants.Add(new MatchParticipant
+                        {
+                            TournamentPlayerId = tournamentPlayerId,
+                            Score = 0,
+                            IsWinner = false
+                        });
+                    }
+
+                    tbGroup.Matches.Add(match);
+                }
+
+                newTiebreakerGroups.Add(tbGroup);
+            }
+
+            var groupPhaseEnd = groupMatches.Select(m => m.PlannedEnd).Max();
             var startTime = options.StartTime ?? groupPhaseEnd?.AddMinutes(breakMinutes) ?? tournament.StartDate;
 
-            if (tiebreakPlayersFromGroup.Any())
+            if (newTiebreakerGroups.Count > 0)
             {
-                var createdTiebreakerGroup =
-                    await CreateTiebreakerGroup(
-                        tournament.Id,
-                        MatchStatus.Tiebreaker.ToString(),
-                        tiebreakPlayersFromGroup,
-                        startTime,
-                        matchDuration,
-                        breakMinutes);
+                await _boardService.SetBoards(
+                    newTiebreakerGroups,
+                    startTime,
+                    matchDuration,
+                    breakMinutes,
+                    tournament.OwnerId);
 
-                await _uow.Repository<Group>().AddAsync(createdTiebreakerGroup);
-                options.StartTime = startTime.AddMinutes(matchDuration).AddMinutes(breakMinutes);
+                await _uow.Repository<Group>().AddRangeAsync(newTiebreakerGroups);
             }
-            else
+
+            var qualifiedPlayerIds = evaluations
+                .SelectMany(e => e.QualifiedPlayersForKnockout)
+                .Select(tp => tp.Id)
+                .ToHashSet();
+
+            foreach (var player in tournament.TournamentPlayers)
             {
-                options.StartTime = startTime;
+                player.IsQualifiedForKnockout = qualifiedPlayerIds.Contains(player.Id);
             }
 
             await _uow.SaveChangesAsync();
 
-            //return allQualifiedPlayers;
+            var hasPendingTiebreakers =
+                newTiebreakerGroups.Count > 0 ||
+                evaluations.Any(e => e.HasPendingTiebreaker || e.NeedsNewTiebreaker);
 
-            return knockoutPlayers;
+            var allMatchesEnd = groupMatches
+                .Concat(newTiebreakerGroups.SelectMany(g => g.Matches))
+                .Select(m => m.PlannedEnd)
+                .Max();
+
+            options.StartTime = options.StartTime ??
+                allMatchesEnd?.AddMinutes(breakMinutes) ??
+                startTime;
+
+            var qualifiedPlayers = tournament.TournamentPlayers
+                .Where(tp => qualifiedPlayerIds.Contains(tp.Id))
+                .ToList();
+
+            return new KnockoutPreparationResult(
+                QualifiedPlayers: qualifiedPlayers,
+                HasPendingTiebreakers: hasPendingTiebreakers,
+                GroupEvaluations: evaluations);
         }
 
-        private async Task<(List<TournamentPlayer> Qualifiers, List<TournamentPlayer> TiebreakPlayers)>
-        GetQualifiersFromTiebreaker(
-        List<Group> tiebreakerGroups,
-        int qualifiersFromTiebreak)
+        public async Task RefreshGroupQualificationsAsync(int groupId)
         {
-            if (qualifiersFromTiebreak <= 0 || tiebreakerGroups.Count == 0)
+            var targetGroups = await _uow.Repository<Group>().GetAllAsync(
+                predicate: g => g.Id == groupId,
+                take: 1,
+                asNoTracking: true);
+
+            var targetGroup = targetGroups.FirstOrDefault();
+            if (targetGroup is null)
             {
-                return (
-                    new List<TournamentPlayer>(),
-                    new List<TournamentPlayer>());
+                return;
             }
 
-            var groupResults = await GetGroupResults(
-                tiebreakerGroups,
-                includeTiebreakers: true);
+            var tournamentId = targetGroup.TournamentId;
 
-            return GetKnockoutPlayers(
-                groupResults,
-                qualifiersFromTiebreak);
-        }
+            var tournaments = await _uow.Repository<Tournament>().GetAllAsync(
+                include: q => q
+                    .Include(t => t.TournamentPlayers)
+                    .Include(t => t.Configurations),
+                predicate: t => t.Id == tournamentId,
+                take: 1,
+                splitQuery: true,
+                asNoTracking: false);
 
-
-
-        private async Task<Group> CreateTiebreakerGroup(int tournamentId, string name ,List<TournamentPlayer> tiebreakPlayers, DateTimeOffset startTime, int matchDuration, int breakMinutes)
-        {
-            var existingGroups = await _uow.Repository<Group>().GetAllAsync(
-                predicate: x => x.TournamentId == tournamentId);
-            var nextSequence = existingGroups.Count > 0 ? existingGroups.Max(x => x.Sequence) + 1 : 1;
-
-            var groups = new List<Group> { new Group { 
-                TournamentId = tournamentId,
-                Sequence = nextSequence,
-                Name = name, 
-                TournamentPlayers = tiebreakPlayers,
-            }};
-                
-            await ScheduleGroupMatches(groups);
-
-            var tournament = await _uow.Repository<Tournament>().GetByKeyAsync(tournamentId);
-            await _boardService.SetBoards(groups, startTime, matchDuration, breakMinutes, tournament?.OwnerId);
-
-            return groups.First();
-        }
-
-        private async Task<List<GroupResult>> GetGroupResults(
-            IEnumerable<Group> groups,
-            bool includeTiebreakers = false)
-        {
-            var results = new List<GroupResult>();
-
-            foreach (var group in groups)
+            var tournament = tournaments.FirstOrDefault();
+            if (tournament is null)
             {
-                if (!includeTiebreakers &&
-                    group.Name.Contains(MatchStatus.Tiebreaker.ToString()))
+                return;
+            }
+
+            var groups = (await _uow.Repository<Group>().GetAllAsync(
+                include: q => q
+                    .Include(g => g.SourceGroup)
+                    .Include(g => g.TournamentPlayers)
+                        .ThenInclude(tp => tp.Player),
+                predicate: g => g.TournamentId == tournamentId,
+                splitQuery: true,
+                asNoTracking: true)).ToList();
+
+            var groupMatches = (await _uow.Repository<Match>().GetAllAsync(
+                include: q => q
+                    .Include(m => m.Participants)
+                        .ThenInclude(p => p.TournamentPlayer)
+                            .ThenInclude(tp => tp.Player),
+                predicate: m => m.Group != null && m.Group.TournamentId == tournamentId,
+                splitQuery: true,
+                asNoTracking: true)).ToList();
+
+            var fallbackQualifiers = tournament.Configurations
+                .OrderByDescending(c => c.VersionNr)
+                .Select(c => (int?)c.QualifiersPerGroup)
+                .FirstOrDefault();
+
+            var evaluations = _groupEvaluationService.EvaluateTournamentGroups(
+                groups,
+                groupMatches,
+                fallbackQualifiers);
+
+            var playersById = tournament.TournamentPlayers.ToDictionary(tp => tp.Id);
+
+            foreach (var eval in evaluations)
+            {
+                if (eval.HasOpenRegularMatches || eval.TotalRegularMatches == 0)
                 {
                     continue;
                 }
 
-                var matches = (await _uow.Repository<Match>().GetAllAsync(
-                    include: q => q
-                        .Include(m => m.Participants)
-                            .ThenInclude(p => p.TournamentPlayer)
-                                .ThenInclude(tp => tp.Player),
-                    predicate: m => m.GroupId == group.Id,
-                    splitQuery: true)).ToList();
+                var qualifiedIds = eval.QualifiedPlayersForKnockout
+                    .Select(tp => tp.Id)
+                    .ToHashSet();
 
-                // Alle Spieler der Gruppe ermitteln
-                var groupPlayers = (await _uow.Repository<TournamentPlayer>().GetAllAsync(
-                    include: q => q.Include(tp => tp.Player),
-                    predicate: tp => tp.GroupId == group.Id && tp.TournamentId == group.TournamentId,
-                    asNoTracking: false)).ToList();
-
-                // Falls noch keine GroupPlayers explizit gespeichert sind, aus Match-Teilnehmern ermitteln
-                if (!groupPlayers.Any())
+                foreach (var standing in eval.Standings)
                 {
-                    groupPlayers = matches
-                        .SelectMany(m => m.Participants)
-                        .Where(p => p.TournamentPlayer != null)
-                        .Select(p => p.TournamentPlayer)
-                        .GroupBy(tp => tp.Id)
-                        .Select(g => g.First())
-                        .ToList();
-                }
-
-                var playerStats = new List<GroupPlayerResult>();
-
-                foreach (var player in groupPlayers)
-                {
-                    var playerMatches = matches
-                        .Where(m => m.Participants.Any(p => p.TournamentPlayerId == player.Id))
-                        .ToList();
-
-                    int wins = 0;
-                    int legsWon = 0;
-                    int legsLost = 0;
-                    int matchesPlayed = 0;
-
-                    foreach (var match in playerMatches)
+                    if (playersById.TryGetValue(standing.TournamentPlayer.Id, out var trackedTp))
                     {
-                        var myPart = match.Participants.FirstOrDefault(p => p.TournamentPlayerId == player.Id);
-                        var oppPart = match.Participants.FirstOrDefault(p => p.TournamentPlayerId != player.Id);
-
-                        if (myPart == null) continue;
-
-                        if (match.Status == MatchStatus.Completed || myPart.Score > 0 || (oppPart?.Score ?? 0) > 0 || myPart.IsWinner)
-                        {
-                            matchesPlayed++;
-                        }
-
-                        if (myPart.IsWinner)
-                        {
-                            wins++;
-                        }
-
-                        legsWon += myPart.Score;
-                        if (oppPart != null)
-                        {
-                            legsLost += oppPart.Score;
-                        }
+                        trackedTp.IsQualifiedForKnockout = qualifiedIds.Contains(trackedTp.Id);
                     }
-
-                    playerStats.Add(new GroupPlayerResult(
-                        player,
-                        wins,
-                        legsWon,
-                        legsLost,
-                        matchesPlayed,
-                        group.Id));
-                }
-
-                // Sortierung innerhalb der Gruppe:
-                // 1. Siege
-                // 2. Leg-Differenz
-                // 3. Gewonnene Legs
-                // 4. Stabile Spieler-ID
-                var sortedStats = playerStats
-                    .OrderByDescending(x => x.Wins)
-                    .ThenByDescending(x => x.LegDiff)
-                    .ThenByDescending(x => x.LegsWon)
-                    .ThenBy(x => x.Player.Id)
-                    .Select((p, idx) => p with { GroupRank = idx + 1 })
-                    .ToList();
-
-                results.Add(new GroupResult(group.Id, sortedStats));
-            }
-
-            return results;
-        }
-
-        public sealed record GroupResult(
-            int GroupId,
-            List<GroupPlayerResult> Players);
-
-        public sealed record GroupPlayerResult(
-            TournamentPlayer Player,
-            int Wins,
-            int LegsWon = 0,
-            int LegsLost = 0,
-            int MatchesPlayed = 0,
-            int GroupId = 0,
-            int GroupRank = 0)
-        {
-            public int LegDiff => LegsWon - LegsLost;
-            public double WinRate => MatchesPlayed > 0 ? (double)Wins / MatchesPlayed : 0;
-            public double LegDiffPerMatch => MatchesPlayed > 0 ? (double)LegDiff / MatchesPlayed : 0;
-        }
-
-        private static bool IsStrictlyBetter(GroupPlayerResult a, GroupPlayerResult b)
-        {
-            if (a.Wins != b.Wins) return a.Wins > b.Wins;
-            if (a.LegDiff != b.LegDiff) return a.LegDiff > b.LegDiff;
-            return a.LegsWon > b.LegsWon;
-        }
-
-        private static bool IsEqualScore(GroupPlayerResult a, GroupPlayerResult b)
-        {
-            return a.Wins == b.Wins && a.LegDiff == b.LegDiff && a.LegsWon == b.LegsWon;
-        }
-
-        private (List<TournamentPlayer> KnockoutPlayers, List<TournamentPlayer> TiebreakPlayers) GetKnockoutPlayers(
-            IEnumerable<GroupResult> groups,
-            int qualifiersPerGroup)
-        {
-            var knockoutPlayers = new List<TournamentPlayer>();
-            var tiebreakPlayers = new List<TournamentPlayer>();
-
-            foreach (var group in groups)
-            {
-                var players = group.Players;
-                if (players.Count == 0)
-                    continue;
-
-                // Alle Spieler bis zur Qualifikationsgrenze
-                var qualifiedCandidates = players
-                    .Take(qualifiersPerGroup)
-                    .ToList();
-
-                // Wenn weniger Spieler als Qualifikationsplätze vorhanden sind
-                if (qualifiedCandidates.Count < qualifiersPerGroup)
-                {
-                    knockoutPlayers.AddRange(
-                        qualifiedCandidates.Select(x => x.Player));
-                    continue;
-                }
-
-                var cutoffPlayer = qualifiedCandidates.Last();
-
-                // Spieler mit strikt besseren Werten sind fix qualifiziert
-                var fixedQualified = players
-                    .Where(x => IsStrictlyBetter(x, cutoffPlayer))
-                    .ToList();
-
-                knockoutPlayers.AddRange(
-                    fixedQualified.Select(x => x.Player));
-
-                // Spieler mit exakt gleichen Werten kämpfen um die verbleibenden Qualifikationsplätze
-                var tiedPlayers = players
-                    .Where(x => IsEqualScore(x, cutoffPlayer))
-                    .ToList();
-
-                var remainingSlots =
-                    qualifiersPerGroup - fixedQualified.Count;
-
-                if (tiedPlayers.Count <= remainingSlots)
-                {
-                    knockoutPlayers.AddRange(
-                        tiedPlayers.Select(x => x.Player));
-                }
-                else
-                {
-                    tiebreakPlayers.AddRange(
-                        tiedPlayers.Select(x => x.Player));
                 }
             }
 
-            return (knockoutPlayers, tiebreakPlayers);
+            await _uow.SaveChangesAsync();
         }
-
 
         public sealed record GroupWinner(int GroupId, MatchParticipant Player);
+
+        private sealed record KnockoutPreparationResult(
+            List<TournamentPlayer> QualifiedPlayers,
+            bool HasPendingTiebreakers,
+            IReadOnlyList<GroupEvaluationResult> GroupEvaluations);
 
         public async Task AdvanceKnockoutAsync(int matchId)
         {
@@ -966,7 +892,14 @@ namespace DartForge.Api.Services
 
             if (match != null && match.Status == MatchStatus.Completed && match.Participants.Any(p => p.IsWinner))
             {
-                await AdvanceWinner(match);
+                if (match.BracketId.HasValue)
+                {
+                    await AdvanceWinner(match);
+                }
+                else if (match.GroupId.HasValue)
+                {
+                    await RefreshGroupQualificationsAsync(match.GroupId.Value);
+                }
             }
         }
 
@@ -1165,9 +1098,23 @@ namespace DartForge.Api.Services
                 predicate: g => g.TournamentId == tournamentId,
                 asNoTracking: false);
 
-            if (groups.Count > 0)
+            var childTiebreakerGroups = groups
+                .Where(g => g.SourceGroupId.HasValue || g.IsTiebreaker)
+                .ToList();
+
+            if (childTiebreakerGroups.Count > 0)
             {
-                _uow.Repository<Group>().RemoveRange(groups);
+                _uow.Repository<Group>().RemoveRange(childTiebreakerGroups);
+                await _uow.SaveChangesAsync();
+            }
+
+            var remainingGroups = groups
+                .Where(g => !g.SourceGroupId.HasValue && !g.IsTiebreaker)
+                .ToList();
+
+            if (remainingGroups.Count > 0)
+            {
+                _uow.Repository<Group>().RemoveRange(remainingGroups);
             }
 
             await _uow.SaveChangesAsync();

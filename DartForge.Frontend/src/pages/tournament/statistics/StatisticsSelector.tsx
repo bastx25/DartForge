@@ -105,7 +105,9 @@ export function StatisticsSelector({
                               : "bg-purple-50 text-purple-700"
                           }`}
                         >
-                          Tiebreaker
+                          {group.sourceGroupName
+                            ? `Tiebreaker (${group.sourceGroupName})`
+                            : "Tiebreaker"}
                         </span>
                       )}
                     </button>

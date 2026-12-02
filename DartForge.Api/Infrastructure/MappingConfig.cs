@@ -32,7 +32,11 @@ public sealed class MappingConfig : IRegister
         config.NewConfig<CreateBracketDto, Bracket>();
         config.NewConfig<UpdateBracketDto, Bracket>();
 
-        config.NewConfig<Group, GroupDto>();
+        config.NewConfig<Group, GroupDto>()
+            .Map(dest => dest.IsTiebreaker,
+                src => src.IsTiebreaker || src.Name.Contains(MatchStatus.Tiebreaker.ToString(), StringComparison.OrdinalIgnoreCase))
+            .Map(dest => dest.SourceGroupName,
+                src => src.SourceGroup != null ? src.SourceGroup.Name : null);
 
         config.NewConfig<Location, LocationDto>();
         config.NewConfig<CreateLocationDto, Location>();
@@ -122,7 +126,9 @@ public sealed class MappingConfig : IRegister
 
         config.NewConfig<Group, StatisticsGroupOptionDto>()
             .Map(dest => dest.IsTiebreaker,
-                src => src.Name.Contains(MatchStatus.Tiebreaker.ToString(), StringComparison.OrdinalIgnoreCase));
+                src => src.IsTiebreaker || src.Name.Contains(MatchStatus.Tiebreaker.ToString(), StringComparison.OrdinalIgnoreCase))
+            .Map(dest => dest.SourceGroupName,
+                src => src.SourceGroup != null ? src.SourceGroup.Name : null);
 
         config.NewConfig<Bracket, StatisticsBracketOptionDto>()
             .Map(dest => dest.Name,
@@ -141,7 +147,7 @@ public sealed class MappingConfig : IRegister
             .Map(dest => dest.QualifiedPlayers, src => src.TournamentPlayers.Count(tp => tp.IsQualifiedForKnockout))
             .Map(dest => dest.TotalGroups, src => src.Groups.Count)
             .Map(dest => dest.TiebreakerGroups,
-                src => src.Groups.Count(g => g.Name.Contains(MatchStatus.Tiebreaker.ToString(), StringComparison.OrdinalIgnoreCase)))
+                src => src.Groups.Count(g => g.IsTiebreaker || g.Name.Contains(MatchStatus.Tiebreaker.ToString(), StringComparison.OrdinalIgnoreCase)))
             .Map(dest => dest.TotalBrackets, src => src.Brackets.Count);
     }
 

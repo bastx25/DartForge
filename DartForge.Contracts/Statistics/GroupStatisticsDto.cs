@@ -9,6 +9,12 @@ public class GroupStatisticsDto
     public int Sequence { get; set; }
     public int QualifiersPerGroup { get; set; }
     public bool IsTiebreaker { get; set; }
+    public int? SourceGroupId { get; set; }
+    public string? SourceGroupName { get; set; }
+    public bool HasOpenRegularMatches { get; set; }
+    public bool TiebreakerRequired { get; set; }
+    public bool HasPendingTiebreaker { get; set; }
+    public string? TiebreakerStatusLabel { get; set; }
 
     public int PlayerCount { get; set; }
     public int TotalMatches { get; set; }
@@ -45,4 +51,6 @@ public class GroupStandingRowDto
     public int LegsLost { get; set; }
     public int LegDifference { get; set; }
     public bool IsQualifiedForKnockout { get; set; }
+    public bool IsTiedAtCutoff { get; set; }
+    public bool ResolvedViaTiebreaker { get; set; }
 }

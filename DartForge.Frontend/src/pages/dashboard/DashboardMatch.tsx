@@ -9,9 +9,13 @@ import type { MatchDto } from "../../dtos/match/MatchDto";
 interface DashboardMatchProps {
   match: MatchDto;
   index?: number;
+  isTiebreakerMatch?: boolean;
 }
 
-export function DashboardMatch({ match }: DashboardMatchProps) {
+export function DashboardMatch({
+  match,
+  isTiebreakerMatch = false,
+}: DashboardMatchProps) {
   const firstParticipant = match.participants?.[0];
   const secondParticipant = match.participants?.[1];
 
@@ -73,7 +77,14 @@ export function DashboardMatch({ match }: DashboardMatchProps) {
   return (
     <div className="grid gap-4 px-6 py-4 sm:grid-cols-[110px_minmax(0,1fr)_110px_110px] sm:items-center sm:px-8">
       <div>
-        <p className="text-sm font-semibold text-gray-900">Match {match.id}</p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p className="text-sm font-semibold text-gray-900">Match {match.id}</p>
+          {(isTiebreakerMatch || match.status === MatchStatus.Tiebreaker) && (
+            <span className="rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700">
+              Tiebreaker
+            </span>
+          )}
+        </div>
         <p className="mt-1 text-xs text-gray-500">
           {match.plannedStart ? `${formatTime(match.plannedStart)} Uhr` : ""}
         </p>
