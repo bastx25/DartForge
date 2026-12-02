@@ -15,6 +15,7 @@ import { ManageTournamentPage } from "./pages/tournament/ManageTournamentPage";
 import { LocationPage } from "./pages/location/LocationPage";
 import { BoardPage } from "./pages/newBoard/BoardPage";
 import { ManageTournamentPlayers } from "./pages/tournament/ManageTournamentPlayers";
+import { TournamentStatisticsPage } from "./pages/tournament/TournamentStatisticsPage";
 
 function App() {
   return (
@@ -58,6 +59,14 @@ function App() {
           element={
             <ProtectedRoute>
               <ManageTournamentPlayers />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="tournaments/:id/statistics"
+          element={
+            <ProtectedRoute>
+              <TournamentStatisticsPage />
             </ProtectedRoute>
           }
         />

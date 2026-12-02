@@ -6,9 +6,11 @@ using DartForge.Contracts.Matches;
 using DartForge.Contracts.MatchParticipants;
 using DartForge.Contracts.Players;
 using DartForge.Contracts.Public;
+using DartForge.Contracts.Statistics;
 using DartForge.Contracts.TournamentPlayers;
 using DartForge.Contracts.Tournaments;
 using DartForge.EF.Models;
+using DartForge.Shared.Enums;
 using Mapster;
 
 namespace DartForge.Api.Infrastructure;
@@ -117,6 +119,30 @@ public sealed class MappingConfig : IRegister
                 src => src.Groups.OrderBy(g => g.Sequence).ToList())
             .Map(dest => dest.Brackets,
                 src => src.Brackets.OrderByDescending(b => b.Sequence).ToList());
+
+        config.NewConfig<Group, StatisticsGroupOptionDto>()
+            .Map(dest => dest.IsTiebreaker,
+                src => src.Name.Contains(MatchStatus.Tiebreaker.ToString(), StringComparison.OrdinalIgnoreCase));
+
+        config.NewConfig<Bracket, StatisticsBracketOptionDto>()
+            .Map(dest => dest.Name,
+                src => !string.IsNullOrWhiteSpace(src.Name) ? src.Name : $"Runde {src.Sequence}");
+
+        config.NewConfig<Tournament, StatisticsOverviewDto>()
+            .Map(dest => dest.TournamentId, src => src.Id)
+            .Map(dest => dest.TournamentName, src => src.Name)
+            .Map(dest => dest.TournamentStatus, src => src.Status)
+            .Map(dest => dest.Mode,
+                src => src.Configurations
+                    .OrderByDescending(c => c.VersionNr)
+                    .Select(c => (TournamentMode?)c.Mode)
+                    .FirstOrDefault())
+            .Map(dest => dest.TotalPlayers, src => src.TournamentPlayers.Count)
+            .Map(dest => dest.QualifiedPlayers, src => src.TournamentPlayers.Count(tp => tp.IsQualifiedForKnockout))
+            .Map(dest => dest.TotalGroups, src => src.Groups.Count)
+            .Map(dest => dest.TiebreakerGroups,
+                src => src.Groups.Count(g => g.Name.Contains(MatchStatus.Tiebreaker.ToString(), StringComparison.OrdinalIgnoreCase)))
+            .Map(dest => dest.TotalBrackets, src => src.Brackets.Count);
     }
 
     private static string FormatPlayerName(Player? player)

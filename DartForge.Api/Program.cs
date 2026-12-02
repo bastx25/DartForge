@@ -94,6 +94,7 @@ builder.Services.AddScoped<IMatchParticipantService, MatchParticipantService>();
 builder.Services.AddScoped<IPlayerService, PlayerService>();
 builder.Services.AddScoped<ITournamentService, TournamentService>();
 builder.Services.AddScoped<ITournamentPlayerService, TournamentPlayerService>();
+builder.Services.AddScoped<ITournamentStatisticsService, TournamentStatisticsService>();
 builder.Services.AddScoped<ITournamentCodeGenerator, TournamentCodeGenerator>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ITournamentAuthorizationService, TournamentAuthorizationService>();
